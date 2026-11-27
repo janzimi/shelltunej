@@ -1,0 +1,259 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<title>ShellTuneJ</title>
+<style>/*__CSS__*/</style>
+</head>
+<body>
+<div class="app-wrap">
+  <div class="window-shell" id="window-shell">
+    <div class="resize-handle rh-n" data-resize="n"></div>
+    <div class="resize-handle rh-s" data-resize="s"></div>
+    <div class="resize-handle rh-w" data-resize="w"></div>
+    <div class="resize-handle rh-e" data-resize="e"></div>
+    <div class="resize-handle rh-nw" data-resize="nw"></div>
+    <div class="resize-handle rh-ne" data-resize="ne"></div>
+    <div class="resize-handle rh-sw" data-resize="sw"></div>
+    <div class="resize-handle rh-se" data-resize="se"></div>
+
+    <header class="titlebar" id="titlebar">
+      <div class="title-left">
+        <svg class="app-icon" viewBox="0 0 100 100" aria-hidden="true">
+          <rect x="8" y="10" width="84" height="80" rx="18" fill="#007aff" />
+          <rect x="20" y="26" width="60" height="12" rx="6" fill="#ffffff" fill-opacity="0.95" />
+          <rect x="20" y="45" width="44" height="10" rx="5" fill="#ffffff" fill-opacity="0.72" />
+          <rect x="20" y="62" width="52" height="10" rx="5" fill="#ffffff" fill-opacity="0.72" />
+          <circle cx="74" cy="50" r="6" fill="#34c759" />
+        </svg>
+        <span class="title-name">ShellTuneJ</span>
+        <span class="os-pill" id="os-pill">Win 11</span>
+      </div>
+
+      <nav class="nav-center">
+        <div class="segmented nav-segmented" id="tab-seg" role="tablist">
+          <div class="segmented-thumb" id="tab-thumb"></div>
+          <button type="button" data-tab="context" data-i18n="tabContext"></button>
+          <button type="button" data-tab="navigation" data-i18n="tabNavigation"></button>
+          <button type="button" data-tab="backups" data-i18n="tabBackups"></button>
+        </div>
+      </nav>
+
+      <div class="win-actions">
+        <button type="button" class="btn-win" id="btn-settings" data-i18n-title="settings">
+          <svg viewBox="0 0 24 24">
+            <circle cx="12" cy="12" r="3" />
+            <path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09a1.65 1.65 0 0 0-1-1.51 1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09a1.65 1.65 0 0 0 1.51-1 1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33h.01a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51h.01a1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82v.01a1.65 1.65 0 0 0 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z" />
+          </svg>
+        </button>
+        <div class="win-sep"></div>
+        <button type="button" class="btn-win" id="btn-min" data-i18n-title="minimize">
+          <svg viewBox="0 0 24 24"><line x1="5" y1="12" x2="19" y2="12" /></svg>
+        </button>
+        <button type="button" class="btn-win" id="btn-max" data-i18n-title="maximize">
+          <svg id="icon-max" viewBox="0 0 24 24"><rect x="5" y="5" width="14" height="14" rx="2" /></svg>
+        </button>
+        <button type="button" class="btn-win close" id="btn-close" data-i18n-title="close">
+          <svg viewBox="0 0 24 24"><line x1="6" y1="6" x2="18" y2="18" /><line x1="18" y1="6" x2="6" y2="18" /></svg>
+        </button>
+      </div>
+    </header>
+
+    <main class="workspace">
+      <div class="hint-banner" id="hint-banner" hidden>
+        <div class="hint-icon" aria-hidden="true">
+          <svg viewBox="0 0 24 24">
+            <circle cx="12" cy="12" r="10" />
+            <line x1="12" y1="16" x2="12" y2="12" />
+            <line x1="12" y1="8" x2="12.01" y2="8" />
+          </svg>
+        </div>
+        <div class="hint-text">
+          <span class="hint-title" data-i18n="hintTitle"></span>
+          <span class="hint-body" data-i18n="hintBody"></span>
+        </div>
+        <button type="button" class="hint-close" id="btn-hint-close" data-i18n-title="hintDismiss">
+          <svg viewBox="0 0 24 24"><line x1="6" y1="6" x2="18" y2="18" /><line x1="18" y1="6" x2="6" y2="18" /></svg>
+        </button>
+      </div>
+
+      <section class="view-panel" id="view-context">
+        <div class="split-layout">
+          <div class="pane-left">
+            <div>
+              <h2 class="group-title" data-i18n="ctxReadyTitle"></h2>
+              <div class="card">
+                <div class="empty-state">
+                  <div class="empty-title" data-i18n="ctxStageTitle"></div>
+                  <div class="empty-desc" data-i18n="ctxStageDesc"></div>
+                </div>
+              </div>
+            </div>
+          </div>
+          <aside class="pane-right">
+            <div class="preview-header">
+              <span data-i18n="previewMenu"></span>
+              <span id="preview-os-badge">Windows 11</span>
+            </div>
+            <div class="preview-stage">
+              <div class="mock-menu" id="mock-menu">
+                <div class="mock-toolbar" id="mock-toolbar">
+                  <span title="Cut">✂</span>
+                  <span title="Copy">⧉</span>
+                  <span title="Rename">✎</span>
+                  <span title="Delete">⌫</span>
+                </div>
+                <div class="mock-item">
+                  <svg viewBox="0 0 24 24"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><polyline points="14 2 14 8 20 8"/></svg>
+                  <span data-i18n="mockOpen"></span>
+                </div>
+                <div class="mock-item">
+                  <svg viewBox="0 0 24 24"><polyline points="4 17 10 11 4 5"/><line x1="12" y1="19" x2="20" y2="19"/></svg>
+                  <span data-i18n="mockTerminal"></span>
+                </div>
+                <div class="mock-sep"></div>
+                <div class="mock-item muted">
+                  <svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/></svg>
+                  <span data-i18n="mockProperties"></span>
+                </div>
+              </div>
+            </div>
+          </aside>
+        </div>
+      </section>
+
+      <section class="view-panel" id="view-navigation" hidden>
+        <div class="split-layout">
+          <div class="pane-left">
+            <div>
+              <h2 class="group-title" data-i18n="navReadyTitle"></h2>
+              <div class="card">
+                <div class="empty-state">
+                  <div class="empty-title" data-i18n="navStageTitle"></div>
+                  <div class="empty-desc" data-i18n="navStageDesc"></div>
+                </div>
+              </div>
+            </div>
+          </div>
+          <aside class="pane-right">
+            <div class="preview-header">
+              <span data-i18n="previewNav"></span>
+              <span data-i18n="previewExplorer"></span>
+            </div>
+            <div class="preview-stage">
+              <div class="mock-nav">
+                <div class="mock-nav-item">
+                  <svg viewBox="0 0 24 24"><path d="M3 9l9-7 9 7v11a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/></svg>
+                  <span data-i18n="mockHome"></span>
+                </div>
+                <div class="mock-sep"></div>
+                <div class="mock-nav-item">
+                  <svg viewBox="0 0 24 24"><rect x="2" y="3" width="20" height="14" rx="2"/><line x1="8" y1="21" x2="16" y2="21"/><line x1="12" y1="17" x2="12" y2="21"/></svg>
+                  <span data-i18n="mockThisPc"></span>
+                </div>
+                <div class="mock-nav-item">
+                  <svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="10"/><line x1="2" y1="12" x2="22" y2="12"/><path d="M12 2a15.3 15.3 0 0 1 4 10 15.3 15.3 0 0 1-4 10 15.3 15.3 0 0 1-4-10 15.3 15.3 0 0 1 4-10z"/></svg>
+                  <span data-i18n="mockNetwork"></span>
+                </div>
+              </div>
+            </div>
+          </aside>
+        </div>
+      </section>
+
+      <section class="view-panel" id="view-backups" hidden>
+        <div class="split-layout">
+          <div class="pane-left">
+            <div>
+              <h2 class="group-title" data-i18n="bakReadyTitle"></h2>
+              <div class="card">
+                <div class="empty-state">
+                  <div class="empty-title" data-i18n="bakStageTitle"></div>
+                  <div class="empty-desc" data-i18n="bakStageDesc"></div>
+                </div>
+              </div>
+            </div>
+          </div>
+          <aside class="pane-right">
+            <div class="preview-header">
+              <span data-i18n="previewDiff"></span>
+            </div>
+            <div class="preview-stage">
+              <div class="empty-desc" data-i18n="bakEmptyDiff"></div>
+            </div>
+          </aside>
+        </div>
+      </section>
+
+      <section class="view-panel" id="view-settings" hidden>
+        <div class="settings-scroll">
+          <div class="settings-inner">
+            <div>
+              <h2 class="group-title" data-i18n="groupInterface"></h2>
+              <div class="card">
+                <div class="row">
+                  <span class="row-title" data-i18n="languageTitle"></span>
+                  <div class="segmented segmented-compact" id="lang-seg" role="radiogroup">
+                    <div class="segmented-thumb" id="lang-thumb"></div>
+                    <button type="button" data-val="auto" data-i18n="auto"></button>
+                    <button type="button" data-val="ru">RU</button>
+                    <button type="button" data-val="en">EN</button>
+                  </div>
+                </div>
+                <div class="row">
+                  <span class="row-title" data-i18n="themeTitle"></span>
+                  <div class="segmented segmented-compact" id="theme-seg" role="radiogroup">
+                    <div class="segmented-thumb" id="theme-thumb"></div>
+                    <button type="button" data-val="system" data-i18n="auto"></button>
+                    <button type="button" data-val="light" data-i18n="themeLight"></button>
+                    <button type="button" data-val="dark" data-i18n="themeDark"></button>
+                  </div>
+                </div>
+                <div class="row">
+                  <span class="row-title" data-i18n="previewStyleTitle"></span>
+                  <div class="segmented segmented-compact" id="preview-seg" role="radiogroup">
+                    <div class="segmented-thumb" id="preview-thumb"></div>
+                    <button type="button" data-val="auto" data-i18n="auto"></button>
+                    <button type="button" data-val="win11">Win 11</button>
+                    <button type="button" data-val="win10">Win 10</button>
+                  </div>
+                </div>
+              </div>
+            </div>
+
+            <div>
+              <h2 class="group-title" data-i18n="groupSafety"></h2>
+              <div class="card">
+                <div class="row">
+                  <div class="row-text">
+                    <span class="row-title" data-i18n="criticalTitle"></span>
+                    <span class="row-caption" data-i18n="criticalCaption"></span>
+                  </div>
+                  <label class="switch">
+                    <input type="checkbox" id="show-critical" />
+                    <span class="track"><span class="thumb"></span></span>
+                  </label>
+                </div>
+              </div>
+            </div>
+
+            <p class="footnote" id="config-path"></p>
+          </div>
+        </div>
+      </section>
+    </main>
+
+    <div class="autosave-toast" id="toast">
+      <svg viewBox="0 0 24 24"><polyline points="20 6 9 17 4 12"></polyline></svg>
+      <span data-i18n="saved"></span>
+    </div>
+  </div>
+</div>
+
+<script>
+const STATE = __INITIAL_STATE__;
+/*__JS__*/
+</script>
+</body>
+</html>

@@ -1,0 +1,17 @@
+/target/
+**/*.rs.bk
+*.pdb
+*.exe
+*.dll
+*.msix
+*.appx
+*.pfx
+*.cer
+*.pvk
+*.reg
+stage-*/
+.vscode/
+.idea/
+Thumbs.db
+Desktop.ini
+portable
