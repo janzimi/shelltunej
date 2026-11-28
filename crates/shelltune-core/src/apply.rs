@@ -175,6 +175,45 @@ pub fn read_reg_value(hive: RegistryHive, subkey: &str, value_name: &str) -> Reg
     }
 }
 
+fn is_hkcu_clsid_subkey(hive: RegistryHive, subkey: &str) -> bool {
+    hive == RegistryHive::Hkcu
+        && subkey
+            .to_ascii_lowercase()
+            .starts_with(r"software\classes\clsid\")
+}
+
+fn cleanup_empty_hkcu_clsid_key(subkey: &str) -> bool {
+    let hkcu = RegKey::predef(HKEY_CURRENT_USER);
+    let mut removed = false;
+    let mut current = subkey.to_string();
+
+    loop {
+        if !current
+            .to_ascii_lowercase()
+            .starts_with(r"software\classes\clsid\{")
+        {
+            break;
+        }
+        let is_empty = match hkcu.open_subkey_with_flags(&current, KEY_READ) {
+            Ok(key) => key.enum_keys().next().is_none() && key.enum_values().next().is_none(),
+            Err(_) => false,
+        };
+        if !is_empty {
+            break;
+        }
+        if hkcu.delete_subkey(&current).is_ok() {
+            removed = true;
+            if let Some((parent, _)) = current.rsplit_once('\\') {
+                current = parent.to_string();
+                continue;
+            }
+        }
+        break;
+    }
+
+    removed
+}
+
 fn write_reg_value(
     hive: RegistryHive,
     subkey: &str,
@@ -183,17 +222,23 @@ fn write_reg_value(
 ) -> Result<(), String> {
     let root = hive_root(hive);
     match value {
-        RegValueSnapshot::Missing => match root.open_subkey_with_flags(subkey, KEY_SET_VALUE) {
-            Ok(key) => match key.delete_value(value_name) {
-                Ok(()) => Ok(()),
+        RegValueSnapshot::Missing => {
+            let res = match root.open_subkey_with_flags(subkey, KEY_SET_VALUE) {
+                Ok(key) => match key.delete_value(value_name) {
+                    Ok(()) => Ok(()),
+                    Err(e) if e.kind() == ErrorKind::NotFound => Ok(()),
+                    Err(e) => Err(format!(
+                        "Failed to delete {hive:?}\\{subkey}\\{value_name}: {e}"
+                    )),
+                },
                 Err(e) if e.kind() == ErrorKind::NotFound => Ok(()),
-                Err(e) => Err(format!(
-                    "Failed to delete {hive:?}\\{subkey}\\{value_name}: {e}"
-                )),
-            },
-            Err(e) if e.kind() == ErrorKind::NotFound => Ok(()),
-            Err(e) => Err(format!("Failed to open {hive:?}\\{subkey}: {e}")),
-        },
+                Err(e) => Err(format!("Failed to open {hive:?}\\{subkey}: {e}")),
+            };
+            if res.is_ok() && is_hkcu_clsid_subkey(hive, subkey) {
+                cleanup_empty_hkcu_clsid_key(subkey);
+            }
+            res
+        }
         RegValueSnapshot::String(s) => {
             let (key, _) = root
                 .create_subkey_with_flags(subkey, KEY_READ | KEY_WRITE)
@@ -411,13 +456,27 @@ pub fn apply_plan(plan: &ApplyPlan) -> ApplyReport {
         });
     }
 
+    let mut cleaned_empty_keys = 0usize;
+    for m in &plan.mutations {
+        if m.target == RegValueSnapshot::Missing
+            && is_hkcu_clsid_subkey(m.hive, &m.subkey)
+            && read_reg_value(m.hive, &m.subkey, &m.value_name) == RegValueSnapshot::Missing
+            && cleanup_empty_hkcu_clsid_key(&m.subkey)
+        {
+            cleaned_empty_keys += 1;
+        }
+    }
+
     if entries.is_empty() {
+        if cleaned_empty_keys > 0 {
+            notify_shell_assoc_changed();
+        }
         return ApplyReport {
             ok: true,
             backup_id: None,
             reg_path: None,
-            applied_count: 0,
-            needs_explorer_restart: false,
+            applied_count: cleaned_empty_keys,
+            needs_explorer_restart: cleaned_empty_keys > 0 && plan.needs_explorer_restart,
             error: None,
         };
     }
@@ -550,7 +609,15 @@ pub fn build_rollback_plan(backups_dir: &Path, backup_id: &str) -> Result<ApplyP
         .iter()
         .rev()
         .map(|entry| {
-            if entry.subkey.eq_ignore_ascii_case(BLOCKED_SUBKEY) {
+            let lower = entry.subkey.to_ascii_lowercase();
+            if entry.subkey.eq_ignore_ascii_case(BLOCKED_SUBKEY)
+                || lower.contains(r"\desktop\namespace")
+                || lower.contains(r"\policies\nonenum")
+                || lower.contains(r"\modules\navpane")
+                || lower.starts_with(r"software\classes\clsid\{")
+                || entry.value_name.eq_ignore_ascii_case("Start_TrackDocs")
+                || entry.value_name.eq_ignore_ascii_case("HubMode")
+            {
                 needs_restart = true;
             }
             RegMutation {

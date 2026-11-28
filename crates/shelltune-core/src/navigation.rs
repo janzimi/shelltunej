@@ -10,6 +10,7 @@ use winreg::RegKey;
 
 const EXPLORER_KEY: &str = r"Software\Microsoft\Windows\CurrentVersion\Explorer";
 const EXPLORER_ADV_KEY: &str = r"Software\Microsoft\Windows\CurrentVersion\Explorer\Advanced";
+const NAV_PANE_KEY: &str = r"Software\Microsoft\Windows\CurrentVersion\Explorer\Modules\NavPane";
 const NON_ENUM_KEY: &str = r"Software\Microsoft\Windows\CurrentVersion\Policies\NonEnum";
 const DESKTOP_NS_KEY: &str = r"Software\Microsoft\Windows\CurrentVersion\Explorer\Desktop\NameSpace";
 const NS_HOME_WIN11_KEY: &str =
@@ -111,6 +112,14 @@ fn subkey_exists(hive: RegistryHive, subkey: &str) -> bool {
     hive_root(hive)
         .open_subkey_with_flags(subkey, KEY_READ)
         .is_ok()
+}
+
+fn is_empty_hkcu_clsid_residue(clsid: &str) -> bool {
+    let path = clsid_hkcu_path(clsid);
+    match hive_root(RegistryHive::Hkcu).open_subkey_with_flags(&path, KEY_READ) {
+        Ok(key) => key.enum_keys().next().is_none() && key.enum_values().next().is_none(),
+        Err(_) => false,
+    }
 }
 
 fn read_dword(hive: RegistryHive, subkey: &str, value: &str) -> Option<u32> {
@@ -256,7 +265,17 @@ fn inspect_qa_cache() -> QuickAccessCacheInfo {
 fn filter_noop_mutations(mutations: Vec<RegMutation>) -> Vec<RegMutation> {
     mutations
         .into_iter()
-        .filter(|m| read_reg_value(m.hive, &m.subkey, &m.value_name) != m.target)
+        .filter(|m| {
+            if read_reg_value(m.hive, &m.subkey, &m.value_name) != m.target {
+                return true;
+            }
+            m.hive == RegistryHive::Hkcu
+                && m.target == RegValueSnapshot::Missing
+                && m.subkey
+                    .to_ascii_lowercase()
+                    .starts_with(r"software\classes\clsid\{")
+                && subkey_exists(RegistryHive::Hkcu, &m.subkey)
+        })
         .collect()
 }
 
@@ -460,6 +479,58 @@ pub fn scan_navigation_pane() -> NavigationState {
                 auto_fixable: false,
             });
         }
+    }
+
+    let start_track_docs_disabled =
+        read_dword(RegistryHive::Hkcu, EXPLORER_ADV_KEY, "Start_TrackDocs") == Some(0);
+    if start_track_docs_disabled {
+        if home_health == NavHealth::Ok {
+            home_health = NavHealth::Conflict;
+        }
+        home_issues_ru.push(
+            "Отключён системный трекинг списков переходов (Start_TrackDocs=0) — закреплённые папки не обновляются до повторного открытия Проводника."
+                .to_string(),
+        );
+        home_issues_en.push(
+            "Jump Lists tracking is disabled (Start_TrackDocs=0) — pinned folders do not refresh until Explorer is reopened."
+                .to_string(),
+        );
+        anomalies.push(NavAnomaly {
+            code: "start_track_docs_disabled".to_string(),
+            severity: NavHealth::Conflict,
+            title_ru: "Отключено отслеживание списков переходов (Start_TrackDocs=0)".to_string(),
+            title_en: "Jump Lists tracking is disabled (Start_TrackDocs=0)".to_string(),
+            detail_ru: "Параметр Explorer\\Advanced\\Start_TrackDocs=0 блокирует обновление кэша AutomaticDestinations на лету, из-за чего новые закреплённые папки появляются только после перезакрытия Проводника.".to_string(),
+            detail_en: "Explorer\\Advanced\\Start_TrackDocs=0 blocks live AutomaticDestinations cache updates, causing newly pinned folders to appear only after reopening Explorer.".to_string(),
+            auto_fixable: true,
+        });
+    }
+
+    let home_clsid_residue = is_empty_hkcu_clsid_residue(CLSID_HOME);
+    let gallery_clsid_residue = is_win11_22h2_plus && is_empty_hkcu_clsid_residue(CLSID_GALLERY);
+    if home_clsid_residue {
+        if home_health == NavHealth::Ok {
+            home_health = NavHealth::Conflict;
+        }
+        home_issues_ru.push(
+            "В HKCU\\Software\\Classes\\CLSID остался пустой ключ-переопределение {f874310e-...}."
+                .to_string(),
+        );
+        home_issues_en.push(
+            "Empty override subkey {f874310e-...} remains in HKCU\\Software\\Classes\\CLSID."
+                .to_string(),
+        );
+    }
+    if home_clsid_residue || gallery_clsid_residue {
+        anomalies.push(NavAnomaly {
+            code: "hkcu_clsid_residue".to_string(),
+            severity: NavHealth::Conflict,
+            title_ru: "Пустые ключи-остатки в HKCU\\Software\\Classes\\CLSID".to_string(),
+            title_en: "Empty residue keys in HKCU\\Software\\Classes\\CLSID".to_string(),
+            detail_ru: "После предыдущих правок остались пустые пользовательские ключи CLSID «Главной»/«Галереи». Заводской сброс полностью удалит их.".to_string(),
+            detail_en: "Empty per-user CLSID subkeys remain for Home/Gallery. Factory reset will remove them cleanly.".to_string(),
+            auto_fixable: true,
+        });
     }
 
     let home_visible = !hub_hidden
@@ -865,6 +936,15 @@ pub fn build_nav_node_toggle_plan(
                 if state.is_win11 {
                     ensure_win11_home_namespaces(state.os_build, &label, &mut mutations);
                 }
+                if read_dword(RegistryHive::Hkcu, EXPLORER_ADV_KEY, "Start_TrackDocs") == Some(0) {
+                    mutations.push(RegMutation {
+                        hive: RegistryHive::Hkcu,
+                        subkey: EXPLORER_ADV_KEY.to_string(),
+                        value_name: "Start_TrackDocs".to_string(),
+                        target: RegValueSnapshot::Dword(1),
+                        label: "Start_TrackDocs".to_string(),
+                    });
+                }
             } else if state.is_win11 {
                 mutations.push(RegMutation {
                     hive: RegistryHive::Hkcu,
@@ -1175,6 +1255,24 @@ pub fn build_navigation_factory_reset_plan(backups_dir: &Path) -> ApplyPlan {
             label: "NavPaneExpandToCurrentFolder".to_string(),
         });
     }
+
+    if read_dword(RegistryHive::Hkcu, EXPLORER_ADV_KEY, "Start_TrackDocs") == Some(0) {
+        mutations.push(RegMutation {
+            hive: RegistryHive::Hkcu,
+            subkey: EXPLORER_ADV_KEY.to_string(),
+            value_name: "Start_TrackDocs".to_string(),
+            target: RegValueSnapshot::Dword(1),
+            label: "Start_TrackDocs".to_string(),
+        });
+    }
+
+    mutations.push(RegMutation {
+        hive: RegistryHive::Hkcu,
+        subkey: NAV_PANE_KEY.to_string(),
+        value_name: "ExpandedState".to_string(),
+        target: RegValueSnapshot::Missing,
+        label: "NavPane ExpandedState".to_string(),
+    });
 
     ApplyPlan {
         summary_ru: "Заводской сброс области навигации Проводника".to_string(),
