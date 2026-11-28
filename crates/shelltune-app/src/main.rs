@@ -1,14 +1,28 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 use serde::{Deserialize, Serialize};
-use shelltune_core::{load_config, save_config, AppConfig, AppPaths};
-use shelltune_interop::{enable_window_controls, force_redraw, system_language, windows_version};
+use shelltune_core::{
+    apply_plan, build_rollback_plan, build_toggle_mutations, list_backups, load_config,
+    plan_requires_elevation, save_config, scan_context_menu, AppConfig, AppPaths, ApplyPlan,
+    ApplyReport, BackupSnapshot, ContextMenuItem, ContextScope, RegMutation,
+};
+use shelltune_interop::{
+    enable_window_controls, extract_icon_png, force_redraw, is_elevated, local_timestamp,
+    open_folder, restart_explorer, reveal_in_explorer, run_elevated_and_wait, system_language,
+    windows_version, ElevationOutcome,
+};
+use std::borrow::Cow;
+use std::collections::HashMap;
+use std::fs;
+use std::path::PathBuf;
+use std::sync::{Arc, Mutex};
 use std::time::Duration;
 use tao::dpi::LogicalSize;
 use tao::event::{Event, WindowEvent};
 use tao::event_loop::{ControlFlow, EventLoopBuilder};
 use tao::platform::windows::{WindowBuilderExtWindows, WindowExtWindows};
 use tao::window::{ResizeDirection, Window, WindowBuilder};
+use wry::http::{Response, StatusCode};
 use wry::{WebContext, WebView, WebViewBuilder};
 
 const HTML_TEMPLATE: &str = include_str!("../../../assets/ui/index.html");
@@ -22,14 +36,88 @@ struct UiState {
     _web_context: WebContext,
 }
 
+#[derive(Default)]
+struct IconStore {
+    sources: HashMap<String, String>,
+    cache: HashMap<String, Option<Vec<u8>>>,
+}
+
+impl IconStore {
+    fn register(&mut self, source: &str) -> String {
+        let key = format!("{:016x}", fnv1a64(source.as_bytes()));
+        self.sources
+            .entry(key.clone())
+            .or_insert_with(|| source.to_string());
+        key
+    }
+
+    fn resolve_png(&mut self, key: &str) -> Option<Vec<u8>> {
+        if let Some(cached) = self.cache.get(key) {
+            return cached.clone();
+        }
+        let source = self.sources.get(key)?.clone();
+        let png = extract_icon_png(&source);
+        self.cache.insert(key.to_string(), png.clone());
+        png
+    }
+}
+
+fn fnv1a64(bytes: &[u8]) -> u64 {
+    let mut hash = 0xcbf2_9ce4_8422_2325u64;
+    for &b in bytes {
+        hash ^= b as u64;
+        hash = hash.wrapping_mul(0x0100_0000_01b3);
+    }
+    hash
+}
+
 #[derive(Serialize)]
 struct InitialState {
     config: AppConfig,
     system_language: &'static str,
     config_path: String,
+    backups_dir: String,
     is_portable: bool,
     is_win11: bool,
     os_build: u32,
+    is_elevated: bool,
+}
+
+#[derive(Serialize)]
+struct ContextItemDto {
+    #[serde(flatten)]
+    item: ContextMenuItem,
+    icon_url: Option<String>,
+}
+
+#[derive(Serialize)]
+struct ContextScanPayload {
+    scope: String,
+    items: Vec<ContextItemDto>,
+}
+
+#[derive(Deserialize)]
+struct ToggleRequest {
+    item_id: String,
+    enable: bool,
+}
+
+#[derive(Serialize)]
+struct ApplyFinishedPayload {
+    ok: bool,
+    cancelled: bool,
+    applied_count: usize,
+    backup_id: Option<String>,
+    needs_explorer_restart: bool,
+    error: Option<String>,
+    is_rollback: bool,
+    applied_ids: Vec<String>,
+}
+
+#[derive(Serialize)]
+struct RestartExplorerPayload {
+    ok: bool,
+    error: Option<String>,
 }
 
 #[derive(Deserialize)]
@@ -42,11 +130,22 @@ enum IpcMessage {
     ToggleMaximize,
     Close,
     SaveConfig { config: AppConfig },
+    ScanContext { scope: String },
+    ApplyChanges { requests: Vec<ToggleRequest> },
+    ListBackups,
+    RollbackBackup { backup_id: String },
+    RevealFile { path: String },
+    OpenBackupsFolder,
+    RestartExplorer,
 }
 
 enum AppEvent {
     Ipc(IpcMessage),
     ShowFallback,
+    ContextScanned(ContextScanPayload),
+    ApplyFinished(ApplyFinishedPayload),
+    BackupsLoaded(Vec<BackupSnapshot>),
+    ExplorerRestarted(RestartExplorerPayload),
 }
 
 fn parse_resize_dir(dir: &str) -> Option<ResizeDirection> {
@@ -63,40 +162,214 @@ fn parse_resize_dir(dir: &str) -> Option<ResizeDirection> {
     }
 }
 
-fn build_html(state: &InitialState) -> String {
-    let json = serde_json::to_string(state)
+fn json_for_js<T: Serialize>(value: &T) -> String {
+    serde_json::to_string(value)
         .unwrap_or_else(|_| "{}".to_string())
-        .replace("</", "<\\/");
+        .replace("</", "<\\/")
+        .replace('\u{2028}', "\\u2028")
+        .replace('\u{2029}', "\\u2029")
+}
 
+fn build_html(state: &InitialState) -> String {
+    let json = json_for_js(state);
     HTML_TEMPLATE
         .replace("/*__CSS__*/", CSS_SOURCE)
         .replace("/*__JS__*/", JS_SOURCE)
         .replace("__INITIAL_STATE__", &json)
 }
 
+fn run_elevated_worker(plan_path: &PathBuf, report_path: &PathBuf) -> i32 {
+    let report = match fs::read_to_string(plan_path) {
+        Ok(raw) => match serde_json::from_str::<ApplyPlan>(&raw) {
+            Ok(plan) => apply_plan(&plan),
+            Err(e) => ApplyReport {
+                ok: false,
+                backup_id: None,
+                reg_path: None,
+                applied_count: 0,
+                needs_explorer_restart: false,
+                error: Some(format!("Failed to parse elevation plan: {e}")),
+            },
+        },
+        Err(e) => ApplyReport {
+            ok: false,
+            backup_id: None,
+            reg_path: None,
+            applied_count: 0,
+            needs_explorer_restart: false,
+            error: Some(format!("Failed to read elevation plan: {e}")),
+        },
+    };
+    if let Ok(json) = serde_json::to_string(&report) {
+        let _ = fs::write(report_path, json);
+    }
+    if report.ok {
+        0
+    } else {
+        1
+    }
+}
+
+fn execute_plan(plan: ApplyPlan, elevated: bool) -> (ApplyReport, bool) {
+    if !plan_requires_elevation(&plan.mutations) || elevated {
+        return (apply_plan(&plan), false);
+    }
+
+    let (ts_id, _) = local_timestamp();
+    let pid = std::process::id();
+    let temp_dir = std::env::temp_dir();
+    let plan_path = temp_dir.join(format!("shelltunej_plan_{ts_id}_{pid}.json"));
+    let report_path = temp_dir.join(format!("shelltunej_report_{ts_id}_{pid}.json"));
+
+    let plan_json = match serde_json::to_string(&plan) {
+        Ok(s) => s,
+        Err(e) => {
+            return (
+                ApplyReport {
+                    ok: false,
+                    backup_id: None,
+                    reg_path: None,
+                    applied_count: 0,
+                    needs_explorer_restart: false,
+                    error: Some(format!("Failed to serialize plan: {e}")),
+                },
+                false,
+            );
+        }
+    };
+
+    if let Err(e) = fs::write(&plan_path, plan_json) {
+        return (
+            ApplyReport {
+                ok: false,
+                backup_id: None,
+                reg_path: None,
+                applied_count: 0,
+                needs_explorer_restart: false,
+                error: Some(format!("Failed to write temp plan: {e}")),
+            },
+            false,
+        );
+    }
+
+    let exe_path = match std::env::current_exe() {
+        Ok(p) => p.to_string_lossy().into_owned(),
+        Err(e) => {
+            let _ = fs::remove_file(&plan_path);
+            return (
+                ApplyReport {
+                    ok: false,
+                    backup_id: None,
+                    reg_path: None,
+                    applied_count: 0,
+                    needs_explorer_restart: false,
+                    error: Some(format!("Failed to locate executable: {e}")),
+                },
+                false,
+            );
+        }
+    };
+
+    let params = format!(
+        "--elevated-apply \"{}\" \"{}\"",
+        plan_path.display(),
+        report_path.display()
+    );
+    let outcome = run_elevated_and_wait(&exe_path, &params);
+    let _ = fs::remove_file(&plan_path);
+
+    let result = match outcome {
+        ElevationOutcome::Cancelled => (
+            ApplyReport {
+                ok: false,
+                backup_id: None,
+                reg_path: None,
+                applied_count: 0,
+                needs_explorer_restart: false,
+                error: None,
+            },
+            true,
+        ),
+        ElevationOutcome::Failed(err) => (
+            ApplyReport {
+                ok: false,
+                backup_id: None,
+                reg_path: None,
+                applied_count: 0,
+                needs_explorer_restart: false,
+                error: Some(err),
+            },
+            false,
+        ),
+        ElevationOutcome::Success(_) => match fs::read_to_string(&report_path) {
+            Ok(raw) => match serde_json::from_str::<ApplyReport>(&raw) {
+                Ok(report) => (report, false),
+                Err(e) => (
+                    ApplyReport {
+                        ok: false,
+                        backup_id: None,
+                        reg_path: None,
+                        applied_count: 0,
+                        needs_explorer_restart: false,
+                        error: Some(format!("Failed to parse worker report: {e}")),
+                    },
+                    false,
+                ),
+            },
+            Err(e) => (
+                ApplyReport {
+                    ok: false,
+                    backup_id: None,
+                    reg_path: None,
+                    applied_count: 0,
+                    needs_explorer_restart: false,
+                    error: Some(format!("Elevated worker produced no report: {e}")),
+                },
+                false,
+            ),
+        },
+    };
+
+    let _ = fs::remove_file(&report_path);
+    result
+}
+
 fn main() {
+    let args: Vec<String> = std::env::args().collect();
+    if args.len() >= 4 && args[1] == "--elevated-apply" {
+        let plan_path = PathBuf::from(&args[2]);
+        let report_path = PathBuf::from(&args[3]);
+        std::process::exit(run_elevated_worker(&plan_path, &report_path));
+    }
+
     let paths = AppPaths::resolve();
     let config = load_config(&paths);
     let win_info = windows_version();
+    let elevated = is_elevated();
 
     let initial_state = InitialState {
         config,
         system_language: system_language(),
         config_path: paths.config_file.to_string_lossy().into_owned(),
+        backups_dir: paths.backups_dir.to_string_lossy().into_owned(),
         is_portable: paths.is_portable,
         is_win11: win_info.is_win11,
         os_build: win_info.build,
+        is_elevated: elevated,
     };
 
     let html = build_html(&initial_state);
+    let icon_store = Arc::new(Mutex::new(IconStore::default()));
+    let item_cache: Arc<Mutex<HashMap<String, ContextMenuItem>>> =
+        Arc::new(Mutex::new(HashMap::new()));
 
     let event_loop = EventLoopBuilder::<AppEvent>::with_user_event().build();
     let proxy = event_loop.create_proxy();
 
     let window = WindowBuilder::new()
         .with_title("ShellTuneJ")
-        .with_inner_size(LogicalSize::new(960.0, 620.0))
-        .with_min_inner_size(LogicalSize::new(820.0, 520.0))
+        .with_inner_size(LogicalSize::new(980.0, 640.0))
+        .with_min_inner_size(LogicalSize::new(840.0, 540.0))
         .with_decorations(false)
         .with_transparent(true)
         .with_undecorated_shadow(false)
@@ -109,8 +382,36 @@ fn main() {
 
     let mut web_context = WebContext::new(Some(paths.webview_dir.clone()));
 
+    let protocol_store = Arc::clone(&icon_store);
     let ipc_proxy = proxy.clone();
     let webview = WebViewBuilder::with_web_context(&mut web_context)
+        .with_custom_protocol("shelltune-icon".into(), move |_webview_id, request| {
+            let key = request
+                .uri()
+                .path()
+                .trim_start_matches('/')
+                .trim_end_matches(".png");
+
+            let png = protocol_store
+                .lock()
+                .ok()
+                .and_then(|mut store| store.resolve_png(key));
+
+            match png {
+                Some(bytes) => Response::builder()
+                    .status(StatusCode::OK)
+                    .header("Content-Type", "image/png")
+                    .header("Cache-Control", "public, max-age=3600")
+                    .header("Access-Control-Allow-Origin", "*")
+                    .body(Cow::Owned(bytes))
+                    .unwrap(),
+                None => Response::builder()
+                    .status(StatusCode::NOT_FOUND)
+                    .header("Access-Control-Allow-Origin", "*")
+                    .body(Cow::Borrowed(&[][..]))
+                    .unwrap(),
+            }
+        })
         .with_html(html)
         .with_transparent(true)
         .with_ipc_handler(move |req| {
@@ -149,6 +450,22 @@ fn main() {
                     shown = true;
                 }
             }
+            Event::UserEvent(AppEvent::ContextScanned(payload)) => {
+                let js = format!("window.__onContextItems({})", json_for_js(&payload));
+                let _ = state.webview.evaluate_script(&js);
+            }
+            Event::UserEvent(AppEvent::ApplyFinished(payload)) => {
+                let js = format!("window.__onApplyFinished({})", json_for_js(&payload));
+                let _ = state.webview.evaluate_script(&js);
+            }
+            Event::UserEvent(AppEvent::BackupsLoaded(backups)) => {
+                let js = format!("window.__onBackups({})", json_for_js(&backups));
+                let _ = state.webview.evaluate_script(&js);
+            }
+            Event::UserEvent(AppEvent::ExplorerRestarted(payload)) => {
+                let js = format!("window.__onExplorerRestarted({})", json_for_js(&payload));
+                let _ = state.webview.evaluate_script(&js);
+            }
             Event::UserEvent(AppEvent::Ipc(msg)) => match msg {
                 IpcMessage::Ready => {
                     if !shown {
@@ -180,6 +497,185 @@ fn main() {
                 }
                 IpcMessage::SaveConfig { config } => {
                     let _ = save_config(&paths, &config);
+                }
+                IpcMessage::ScanContext { scope } => {
+                    let scan_proxy = proxy.clone();
+                    let scan_store = Arc::clone(&icon_store);
+                    let scan_cache = Arc::clone(&item_cache);
+                    std::thread::spawn(move || {
+                        let parsed = ContextScope::parse(&scope);
+                        let scope_id = parsed.id();
+                        let scanned = scan_context_menu(&parsed);
+                        {
+                            let mut cache = scan_cache.lock().unwrap();
+                            for item in &scanned {
+                                cache.insert(item.id.clone(), item.clone());
+                            }
+                        }
+                        let items = {
+                            let mut store = scan_store.lock().unwrap();
+                            scanned
+                                .into_iter()
+                                .map(|item| {
+                                    let icon_url = item.icon_source.as_deref().map(|src| {
+                                        let key = store.register(src);
+                                        format!("http://shelltune-icon.localhost/{key}.png")
+                                    });
+                                    ContextItemDto { item, icon_url }
+                                })
+                                .collect()
+                        };
+                        let _ = scan_proxy.send_event(AppEvent::ContextScanned(
+                            ContextScanPayload {
+                                scope: scope_id,
+                                items,
+                            },
+                        ));
+                    });
+                }
+                IpcMessage::ApplyChanges { requests } => {
+                    let apply_proxy = proxy.clone();
+                    let apply_cache = Arc::clone(&item_cache);
+                    let backups_dir = paths.backups_dir.clone();
+                    std::thread::spawn(move || {
+                        let mut mutations: Vec<RegMutation> = Vec::new();
+                        let mut needs_restart = false;
+                        let mut applied_ids: Vec<String> = Vec::new();
+                        let mut labels: Vec<(String, bool)> = Vec::new();
+
+                        {
+                            let cache = apply_cache.lock().unwrap();
+                            for req in requests {
+                                if let Some(item) = cache.get(&req.item_id) {
+                                    let (mut m, restart) = build_toggle_mutations(item, req.enable);
+                                    if !m.is_empty() {
+                                        mutations.append(&mut m);
+                                        needs_restart |= restart;
+                                        applied_ids.push(req.item_id);
+                                        labels.push((item.title.clone(), req.enable));
+                                    }
+                                }
+                            }
+                        }
+
+                        if mutations.is_empty() {
+                            let _ = apply_proxy.send_event(AppEvent::ApplyFinished(
+                                ApplyFinishedPayload {
+                                    ok: true,
+                                    cancelled: false,
+                                    applied_count: 0,
+                                    backup_id: None,
+                                    needs_explorer_restart: false,
+                                    error: None,
+                                    is_rollback: false,
+                                    applied_ids,
+                                },
+                            ));
+                            return;
+                        }
+
+                        let (summary_ru, summary_en) = if labels.len() == 1 {
+                            let (title, enable) = &labels[0];
+                            if *enable {
+                                (format!("Включение: {title}"), format!("Enable: {title}"))
+                            } else {
+                                (format!("Скрытие: {title}"), format!("Hide: {title}"))
+                            }
+                        } else {
+                            let count = labels.len();
+                            (
+                                format!("Изменение пунктов меню ({count})"),
+                                format!("Update menu items ({count})"),
+                            )
+                        };
+
+                        let plan = ApplyPlan {
+                            summary_ru,
+                            summary_en,
+                            backups_dir,
+                            mutations,
+                            needs_explorer_restart: needs_restart,
+                        };
+
+                        let (report, cancelled) = execute_plan(plan, elevated);
+                        let _ = apply_proxy.send_event(AppEvent::ApplyFinished(
+                            ApplyFinishedPayload {
+                                ok: report.ok,
+                                cancelled,
+                                applied_count: report.applied_count,
+                                backup_id: report.backup_id,
+                                needs_explorer_restart: report.needs_explorer_restart,
+                                error: report.error,
+                                is_rollback: false,
+                                applied_ids,
+                            },
+                        ));
+                    });
+                }
+                IpcMessage::ListBackups => {
+                    let bak_proxy = proxy.clone();
+                    let backups_dir = paths.backups_dir.clone();
+                    std::thread::spawn(move || {
+                        let list = list_backups(&backups_dir);
+                        let _ = bak_proxy.send_event(AppEvent::BackupsLoaded(list));
+                    });
+                }
+                IpcMessage::RollbackBackup { backup_id } => {
+                    let rb_proxy = proxy.clone();
+                    let backups_dir = paths.backups_dir.clone();
+                    std::thread::spawn(move || match build_rollback_plan(&backups_dir, &backup_id) {
+                        Ok(plan) => {
+                            let (report, cancelled) = execute_plan(plan, elevated);
+                            let _ = rb_proxy.send_event(AppEvent::ApplyFinished(
+                                ApplyFinishedPayload {
+                                    ok: report.ok,
+                                    cancelled,
+                                    applied_count: report.applied_count,
+                                    backup_id: report.backup_id,
+                                    needs_explorer_restart: report.needs_explorer_restart,
+                                    error: report.error,
+                                    is_rollback: true,
+                                    applied_ids: Vec::new(),
+                                },
+                            ));
+                        }
+                        Err(err) => {
+                            let _ = rb_proxy.send_event(AppEvent::ApplyFinished(
+                                ApplyFinishedPayload {
+                                    ok: false,
+                                    cancelled: false,
+                                    applied_count: 0,
+                                    backup_id: None,
+                                    needs_explorer_restart: false,
+                                    error: Some(err),
+                                    is_rollback: true,
+                                    applied_ids: Vec::new(),
+                                },
+                            ));
+                        }
+                    });
+                }
+                IpcMessage::RevealFile { path } => {
+                    reveal_in_explorer(&path);
+                }
+                IpcMessage::OpenBackupsFolder => {
+                    open_folder(&paths.backups_dir.to_string_lossy());
+                }
+                IpcMessage::RestartExplorer => {
+                    let exp_proxy = proxy.clone();
+                    std::thread::spawn(move || {
+                        let payload = match restart_explorer() {
+                            Ok(()) => RestartExplorerPayload {
+                                ok: true,
+                                error: None,
+                            },
+                            Err(e) => RestartExplorerPayload {
+                                ok: false,
+                                error: Some(e),
+                            },
+                        };
+                        let _ = exp_proxy.send_event(AppEvent::ExplorerRestarted(payload));
+                    });
                 }
             },
             Event::WindowEvent {

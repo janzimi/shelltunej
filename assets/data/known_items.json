@@ -1,0 +1,253 @@
+{
+  "verbs": {
+    "open": {
+      "risk": "critical",
+      "desc_ru": "Базовое открытие файла или папки по двойному клику. Отключение сломает запуск файлов.",
+      "desc_en": "Default action for double-clicking files and folders. Disabling breaks file opening."
+    },
+    "opennewprocess": {
+      "risk": "critical",
+      "desc_ru": "Открытие папки в новом процессе Проводника. Системное действие.",
+      "desc_en": "Opens a folder in a new Explorer process. Core system verb."
+    },
+    "opennewwindow": {
+      "risk": "critical",
+      "desc_ru": "Открытие папки или диска в новом окне Проводника.",
+      "desc_en": "Opens a folder or drive in a new Explorer window."
+    },
+    "explore": {
+      "risk": "critical",
+      "desc_ru": "Системный глагол навигации по папкам в Проводнике.",
+      "desc_en": "Core Explorer folder browsing verb."
+    },
+    "runas": {
+      "risk": "critical",
+      "desc_ru": "Запуск от имени администратора (UAC). Отключение затруднит администрирование.",
+      "desc_en": "Run as administrator (UAC). Disabling hinders system administration."
+    },
+    "runasuser": {
+      "risk": "critical",
+      "desc_ru": "Запуск программы от имени другого пользователя Windows.",
+      "desc_en": "Runs an application as a different Windows user."
+    },
+    "properties": {
+      "risk": "critical",
+      "desc_ru": "Открывает окно свойств файла, папки или диска.",
+      "desc_en": "Opens the Properties dialog for files, folders, or drives."
+    },
+    "find": {
+      "risk": "caution",
+      "desc_ru": "Открывает встроенный поиск Windows внутри выбранной папки.",
+      "desc_en": "Opens Windows Search inside the selected folder."
+    },
+    "cmd": {
+      "risk": "caution",
+      "desc_ru": "Открывает классическую командную строку (cmd.exe) в текущей папке.",
+      "desc_en": "Opens Command Prompt (cmd.exe) in the current folder."
+    },
+    "powershell": {
+      "risk": "caution",
+      "desc_ru": "Открывает окно PowerShell в текущей папке (обычно по Shift+ПКМ).",
+      "desc_en": "Opens PowerShell in the current folder (usually Shift+Right-click)."
+    },
+    "pintohome": {
+      "risk": "caution",
+      "desc_ru": "Закрепляет папку на панели быстрого доступа / Главной.",
+      "desc_en": "Pins the folder to Quick Access / Home."
+    },
+    "pintostartscreen": {
+      "risk": "caution",
+      "desc_ru": "Закрепляет папку в меню «Пуск».",
+      "desc_en": "Pins the folder to the Start menu."
+    },
+    "copyaspath": {
+      "risk": "caution",
+      "desc_ru": "Копирует полный путь к файлу или папке в буфер обмена.",
+      "desc_en": "Copies the full file or folder path to the clipboard."
+    },
+    "print": {
+      "risk": "caution",
+      "desc_ru": "Отправляет документ напрямую на принтер по умолчанию.",
+      "desc_en": "Sends the document directly to the default printer."
+    },
+    "edit": {
+      "risk": "caution",
+      "desc_ru": "Открывает файл в редакторе по умолчанию (например, Paint или Блокнот).",
+      "desc_en": "Opens the file in its default editor (e.g. Paint or Notepad)."
+    },
+    "format": {
+      "risk": "caution",
+      "desc_ru": "Форматирование съёмного диска или раздела.",
+      "desc_en": "Formats a removable drive or partition."
+    },
+    "eject": {
+      "risk": "caution",
+      "desc_ru": "Безопасное извлечение диска или оптического привода.",
+      "desc_en": "Safely ejects a removable drive or optical media."
+    },
+    "mount": {
+      "risk": "caution",
+      "desc_ru": "Подключает ISO/IMG-образ как виртуальный диск.",
+      "desc_en": "Mounts an ISO/IMG image as a virtual drive."
+    },
+    "git_gui": {
+      "risk": "safe",
+      "desc_ru": "Открывает графический интерфейс Git в текущей папке.",
+      "desc_en": "Opens Git GUI in the current folder."
+    },
+    "git_shell": {
+      "risk": "safe",
+      "desc_ru": "Открывает консоль Git Bash в текущей папке.",
+      "desc_en": "Opens Git Bash in the current folder."
+    },
+    "vscode": {
+      "risk": "safe",
+      "desc_ru": "Открывает файл или папку в Visual Studio Code.",
+      "desc_en": "Opens the file or folder in Visual Studio Code."
+    },
+    "anycode": {
+      "risk": "safe",
+      "desc_ru": "Открывает папку в Visual Studio.",
+      "desc_en": "Opens the folder in Visual Studio."
+    },
+    "windows.modernshare": {
+      "risk": "caution",
+      "desc_ru": "Встроенное окно Windows «Поделиться».",
+      "desc_en": "Built-in Windows Share dialog."
+    },
+    "windows.print": {
+      "risk": "caution",
+      "desc_ru": "Печать выбранных файлов через системный мастер.",
+      "desc_en": "Prints selected files using the system print wizard."
+    },
+    "windows.rotate90": {
+      "risk": "safe",
+      "desc_ru": "Поворот изображения на 90° по часовой стрелке.",
+      "desc_en": "Rotates an image 90° clockwise."
+    },
+    "windows.rotate270": {
+      "risk": "safe",
+      "desc_ru": "Поворот изображения на 90° против часовой стрелки.",
+      "desc_en": "Rotates an image 90° counter-clockwise."
+    },
+    "setdesktopwallpaper": {
+      "risk": "safe",
+      "desc_ru": "Устанавливает выбранное изображение фоном рабочего стола.",
+      "desc_en": "Sets the selected image as desktop wallpaper."
+    }
+  },
+  "clsids": {
+    "{09799AFB-AD67-11D1-ABCD-00C04FC30936}": {
+      "risk": "critical",
+      "title_ru": "Открыть с помощью",
+      "title_en": "Open With",
+      "desc_ru": "Системное подменю выбора программы для открытия файлов. Отключение лишит возможности менять ассоциации из меню.",
+      "desc_en": "System submenu for choosing which app opens a file. Disabling removes program selection."
+    },
+    "{7BA4C740-9E81-11CF-99D3-00AA004AE837}": {
+      "risk": "caution",
+      "title_ru": "Отправить",
+      "title_en": "Send To",
+      "desc_ru": "Классическое подменю «Отправить» (сжатая ZIP-папка, Рабочий стол, флешки).",
+      "desc_en": "Classic Send To submenu (Compressed ZIP, Desktop shortcut, removable drives)."
+    },
+    "{596AB062-B4D2-4215-9F74-E9109B0A8153}": {
+      "risk": "caution",
+      "title_ru": "Предыдущие версии",
+      "title_en": "Previous Versions",
+      "desc_ru": "Восстановление теневых копий файлов и папок Windows.",
+      "desc_en": "Restores Windows shadow copies of files and folders."
+    },
+    "{F81E9010-6EA4-11CE-A7FF-00AA003CA9F6}": {
+      "risk": "caution",
+      "title_ru": "Предоставить доступ",
+      "title_en": "Give Access To",
+      "desc_ru": "Настройка общего сетевого доступа к папкам и файлам.",
+      "desc_en": "Configures local network sharing for folders and files."
+    },
+    "{E2BF9676-5F8F-435C-97EB-11607A5BEDF7}": {
+      "risk": "caution",
+      "title_ru": "Поделиться (современное)",
+      "title_en": "Modern Share",
+      "desc_ru": "Современная панель отправки Windows (Nearby Share, почта, приложения).",
+      "desc_en": "Modern Windows Share sheet (Nearby Share, mail, apps)."
+    },
+    "{90AA3A4E-1CBA-4233-B8BB-535773D48449}": {
+      "risk": "caution",
+      "title_ru": "Закрепить на панели задач",
+      "title_en": "Pin to Taskbar",
+      "desc_ru": "Позволяет закреплять программы на панели задач из меню.",
+      "desc_en": "Allows pinning applications to the taskbar from the context menu."
+    },
+    "{A2A9545D-A0C2-42B4-9708-A0B2BADD77C8}": {
+      "risk": "caution",
+      "title_ru": "Закрепить на начальном экране",
+      "title_en": "Pin to Start",
+      "desc_ru": "Позволяет закреплять элементы в меню «Пуск».",
+      "desc_en": "Allows pinning items to the Start menu."
+    },
+    "{474C98EE-CF3D-41F5-80E3-4AAB0AB04301}": {
+      "risk": "caution",
+      "title_ru": "Закрепить на панели быстрого доступа",
+      "title_en": "Pin to Quick Access",
+      "desc_ru": "Добавляет пункт закрепления папки в левой панели Проводника.",
+      "desc_en": "Adds the Pin to Quick Access command for folders."
+    },
+    "{09A47860-11B0-4DA5-AFA5-26D86198A780}": {
+      "risk": "caution",
+      "title_ru": "Проверить с Microsoft Defender",
+      "title_en": "Scan with Microsoft Defender",
+      "desc_ru": "Ручная проверка выбранного файла или папки встроенным антивирусом. Защита в реальном времени не отключается.",
+      "desc_en": "On-demand scan with Windows Defender. Real-time protection stays active."
+    },
+    "{CB3D0F55-BC2C-4C1A-85ED-23ED75B5106B}": {
+      "risk": "safe",
+      "title_ru": "OneDrive",
+      "title_en": "OneDrive",
+      "desc_ru": "Меню синхронизации и ссылок облака OneDrive.",
+      "desc_en": "OneDrive cloud sync and sharing options."
+    },
+    "{23170F69-40C1-278A-1000-000100020000}": {
+      "risk": "safe",
+      "title_ru": "7-Zip",
+      "title_en": "7-Zip",
+      "desc_ru": "Подменю архиватора 7-Zip (распаковать, добавить в архив).",
+      "desc_en": "7-Zip archiver submenu (extract, compress)."
+    },
+    "{B41DB860-64E4-11D2-9906-E49FADC173CA}": {
+      "risk": "safe",
+      "title_ru": "WinRAR",
+      "title_en": "WinRAR",
+      "desc_ru": "Пункты архиватора WinRAR.",
+      "desc_en": "WinRAR archiver menu entries."
+    },
+    "{B298D29A-A6ED-11DE-BA8C-A68E55D89593}": {
+      "risk": "safe",
+      "title_ru": "Notepad++",
+      "title_en": "Notepad++",
+      "desc_ru": "Открытие файла в текстовом редакторе Notepad++.",
+      "desc_en": "Opens the file in Notepad++."
+    },
+    "{CA6CC9F1-867A-481E-951E-A28C5E4F01EA}": {
+      "risk": "safe",
+      "title_ru": "Git (Shell Extension)",
+      "title_en": "Git (Shell Extension)",
+      "desc_ru": "Интеграция Git в контекстное меню.",
+      "desc_en": "Git context menu integration."
+    },
+    "{59099400-57FF-11CE-BD94-0020AF85B590}": {
+      "risk": "caution",
+      "title_ru": "Копировать диск / Свойства тома",
+      "title_en": "Disk Copy / Volume Extension",
+      "desc_ru": "Стандартное расширение Windows для дисков.",
+      "desc_en": "Built-in Windows drive extension."
+    },
+    "{A470F8CF-A1E8-4F65-8335-227475AA5C46}": {
+      "risk": "safe",
+      "title_ru": "Рабочие папки (Work Folders)",
+      "title_en": "Work Folders",
+      "desc_ru": "Корпоративная синхронизация рабочих папок Windows.",
+      "desc_en": "Windows corporate Work Folders sync menu."
+    }
+  }
+}

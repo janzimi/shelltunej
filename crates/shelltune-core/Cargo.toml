@@ -6,3 +6,5 @@ edition.workspace = true
 [dependencies]
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
+shelltune-interop = { path = "../shelltune-interop" }
+winreg = "0.52"

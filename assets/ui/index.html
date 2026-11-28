@@ -29,6 +29,7 @@
         </svg>
         <span class="title-name">ShellTuneJ</span>
         <span class="os-pill" id="os-pill">Win 11</span>
+        <span class="os-pill admin" id="admin-pill" hidden>Admin</span>
       </div>
 
       <nav class="nav-center">
@@ -81,43 +82,43 @@
       <section class="view-panel" id="view-context">
         <div class="split-layout">
           <div class="pane-left">
-            <div>
-              <h2 class="group-title" data-i18n="ctxReadyTitle"></h2>
-              <div class="card">
-                <div class="empty-state">
-                  <div class="empty-title" data-i18n="ctxStageTitle"></div>
-                  <div class="empty-desc" data-i18n="ctxStageDesc"></div>
-                </div>
+            <div class="scope-bar" id="scope-bar">
+              <button type="button" class="scope-chip active" data-scope="all_files" data-i18n="scopeAllFiles"></button>
+              <button type="button" class="scope-chip" data-scope="directory" data-i18n="scopeDirectory"></button>
+              <button type="button" class="scope-chip" data-scope="directory_background" data-i18n="scopeDirBg"></button>
+              <button type="button" class="scope-chip" data-scope="drive" data-i18n="scopeDrive"></button>
+              <button type="button" class="scope-chip" data-scope="desktop_background" data-i18n="scopeDesktop"></button>
+              <div class="ext-box" id="ext-box">
+                <input type="text" class="ext-input" id="ext-input" placeholder=".jpg" maxlength="16" />
+                <button type="button" class="ext-go" id="ext-go">OK</button>
               </div>
             </div>
+
+            <div class="toolbar-row">
+              <div class="search-wrap">
+                <svg viewBox="0 0 24 24"><circle cx="11" cy="11" r="7" /><line x1="21" y1="21" x2="16.65" y2="16.65" /></svg>
+                <input type="text" class="search-input" id="ctx-search" />
+              </div>
+              <span class="stats-pill" id="ctx-stats">0</span>
+              <button type="button" class="btn-icon" id="btn-refresh-ctx" data-i18n-title="refresh">
+                <svg viewBox="0 0 24 24"><polyline points="23 4 23 10 17 10" /><path d="M20.49 15a9 9 0 1 1-2.12-9.36L23 10" /></svg>
+              </button>
+            </div>
+
+            <div class="pane-scroll" id="ctx-list"></div>
           </div>
+
           <aside class="pane-right">
             <div class="preview-header">
               <span data-i18n="previewMenu"></span>
-              <span id="preview-os-badge">Windows 11</span>
-            </div>
-            <div class="preview-stage">
-              <div class="mock-menu" id="mock-menu">
-                <div class="mock-toolbar" id="mock-toolbar">
-                  <span title="Cut">✂</span>
-                  <span title="Copy">⧉</span>
-                  <span title="Rename">✎</span>
-                  <span title="Delete">⌫</span>
-                </div>
-                <div class="mock-item">
-                  <svg viewBox="0 0 24 24"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><polyline points="14 2 14 8 20 8"/></svg>
-                  <span data-i18n="mockOpen"></span>
-                </div>
-                <div class="mock-item">
-                  <svg viewBox="0 0 24 24"><polyline points="4 17 10 11 4 5"/><line x1="12" y1="19" x2="20" y2="19"/></svg>
-                  <span data-i18n="mockTerminal"></span>
-                </div>
-                <div class="mock-sep"></div>
-                <div class="mock-item muted">
-                  <svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/></svg>
-                  <span data-i18n="mockProperties"></span>
-                </div>
+              <div class="preview-actions">
+                <button type="button" class="mini-toggle" id="btn-shift-preview">+ Shift</button>
+                <span id="preview-os-badge">Win 11</span>
               </div>
+            </div>
+            <div class="preview-stage" id="ctx-preview-stage">
+              <div class="mock-menu" id="mock-menu"></div>
+              <div class="preview-note" id="preview-note"></div>
             </div>
           </aside>
         </div>
@@ -126,12 +127,14 @@
       <section class="view-panel" id="view-navigation" hidden>
         <div class="split-layout">
           <div class="pane-left">
-            <div>
-              <h2 class="group-title" data-i18n="navReadyTitle"></h2>
-              <div class="card">
-                <div class="empty-state">
-                  <div class="empty-title" data-i18n="navStageTitle"></div>
-                  <div class="empty-desc" data-i18n="navStageDesc"></div>
+            <div class="pane-scroll">
+              <div>
+                <div class="group-head"><h2 class="group-title" data-i18n="navReadyTitle"></h2></div>
+                <div class="card">
+                  <div class="empty-state">
+                    <div class="empty-title" data-i18n="navStageTitle"></div>
+                    <div class="empty-desc" data-i18n="navStageDesc"></div>
+                  </div>
                 </div>
               </div>
             </div>
@@ -165,22 +168,23 @@
       <section class="view-panel" id="view-backups" hidden>
         <div class="split-layout">
           <div class="pane-left">
-            <div>
-              <h2 class="group-title" data-i18n="bakReadyTitle"></h2>
-              <div class="card">
-                <div class="empty-state">
-                  <div class="empty-title" data-i18n="bakStageTitle"></div>
-                  <div class="empty-desc" data-i18n="bakStageDesc"></div>
-                </div>
-              </div>
+            <div class="toolbar-row">
+              <h2 class="group-title" style="flex:1; margin-left:4px;" data-i18n="bakReadyTitle"></h2>
+              <span class="stats-pill" id="bak-count">0</span>
+              <button type="button" class="btn btn-sm" id="btn-open-backups" data-i18n="openFolder"></button>
+              <button type="button" class="btn-icon" id="btn-refresh-bak" data-i18n-title="refresh">
+                <svg viewBox="0 0 24 24"><polyline points="23 4 23 10 17 10" /><path d="M20.49 15a9 9 0 1 1-2.12-9.36L23 10" /></svg>
+              </button>
             </div>
+            <div class="pane-scroll" id="bak-list"></div>
           </div>
           <aside class="pane-right">
             <div class="preview-header">
               <span data-i18n="previewDiff"></span>
+              <span id="bak-diff-count"></span>
             </div>
-            <div class="preview-stage">
-              <div class="empty-desc" data-i18n="bakEmptyDiff"></div>
+            <div class="preview-stage align-stretch" id="bak-diff-stage">
+              <div class="empty-desc" style="margin:auto; text-align:center;" data-i18n="bakEmptyDiff"></div>
             </div>
           </aside>
         </div>
@@ -190,7 +194,7 @@
         <div class="settings-scroll">
           <div class="settings-inner">
             <div>
-              <h2 class="group-title" data-i18n="groupInterface"></h2>
+              <div class="group-head"><h2 class="group-title" data-i18n="groupInterface"></h2></div>
               <div class="card">
                 <div class="row">
                   <span class="row-title" data-i18n="languageTitle"></span>
@@ -223,7 +227,7 @@
             </div>
 
             <div>
-              <h2 class="group-title" data-i18n="groupSafety"></h2>
+              <div class="group-head"><h2 class="group-title" data-i18n="groupSafety"></h2></div>
               <div class="card">
                 <div class="row">
                   <div class="row-text">
@@ -244,9 +248,33 @@
       </section>
     </main>
 
+    <footer class="action-bar" id="action-bar" hidden>
+      <div class="action-bar-left" id="action-bar-text"></div>
+      <div class="action-bar-right" id="action-bar-buttons"></div>
+    </footer>
+
+    <div class="modal-backdrop" id="confirm-modal" hidden>
+      <div class="modal-card">
+        <div class="modal-head">
+          <div class="modal-icon">
+            <svg viewBox="0 0 24 24"><path d="M12 9v4"/><path d="M12 17h.01"/><path d="M10.29 3.86L1.82 18a2 2 0 0 0 1.71 3h16.94a2 2 0 0 0 1.71-3L13.71 3.86a2 2 0 0 0-3.42 0z"/></svg>
+          </div>
+          <div class="modal-title" data-i18n="criticalModalTitle"></div>
+        </div>
+        <div class="modal-body">
+          <div class="modal-item-name" id="confirm-item-name"></div>
+          <div id="confirm-item-desc"></div>
+        </div>
+        <div class="modal-actions">
+          <button type="button" class="btn" id="btn-confirm-cancel" data-i18n="cancel"></button>
+          <button type="button" class="btn btn-danger" id="btn-confirm-ok" data-i18n="criticalConfirm"></button>
+        </div>
+      </div>
+    </div>
+
     <div class="autosave-toast" id="toast">
-      <svg viewBox="0 0 24 24"><polyline points="20 6 9 17 4 12"></polyline></svg>
-      <span data-i18n="saved"></span>
+      <svg id="toast-icon" viewBox="0 0 24 24"><polyline points="20 6 9 17 4 12"></polyline></svg>
+      <span id="toast-text"></span>
     </div>
   </div>
 </div>

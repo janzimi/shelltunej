@@ -1,9 +1,18 @@
+pub mod shell;
+pub use shell::{local_timestamp, notify_shell_assoc_changed, open_folder, restart_explorer, reveal_in_explorer, run_elevated_and_wait, ElevationOutcome};
+pub mod icon;
+pub use icon::extract_icon_png;
+
 use core::ffi::c_void;
-use windows_sys::Win32::Foundation::HWND;
+use windows_sys::Win32::Foundation::{CloseHandle, HANDLE, HWND};
 use windows_sys::Win32::Globalization::GetUserDefaultUILanguage;
 use windows_sys::Win32::Graphics::Gdi::{
     RedrawWindow, RDW_ALLCHILDREN, RDW_INVALIDATE, RDW_UPDATENOW,
 };
+use windows_sys::Win32::Security::{
+    GetTokenInformation, TokenElevation, TOKEN_ELEVATION, TOKEN_QUERY,
+};
+use windows_sys::Win32::System::Threading::{GetCurrentProcess, OpenProcessToken};
 use windows_sys::Win32::UI::WindowsAndMessaging::{
     GetWindowLongW, SetWindowLongW, SetWindowPos, GWL_STYLE, SWP_FRAMECHANGED, SWP_NOACTIVATE,
     SWP_NOMOVE, SWP_NOSIZE, SWP_NOZORDER, WS_MAXIMIZEBOX, WS_MINIMIZEBOX,
@@ -24,12 +33,31 @@ extern "system" {
     fn RtlGetVersion(lp_version_information: *mut RtlOsVersionInfoW) -> i32;
 }
 
+#[link(name = "shlwapi")]
+extern "system" {
+    fn SHLoadIndirectString(
+        psz_source: *const u16,
+        psz_out_buf: *mut u16,
+        cch_out_buf: u32,
+        ppv_reserved: *mut *mut c_void,
+    ) -> i32;
+}
+
+#[link(name = "kernel32")]
+extern "system" {
+    fn ExpandEnvironmentStringsW(lp_src: *const u16, lp_dst: *mut u16, n_size: u32) -> u32;
+}
+
 #[derive(Debug, Clone, Copy)]
 pub struct WindowsInfo {
     pub major: u32,
     pub minor: u32,
     pub build: u32,
     pub is_win11: bool,
+}
+
+fn to_wide(s: &str) -> Vec<u16> {
+    s.encode_utf16().chain(core::iter::once(0)).collect()
 }
 
 pub fn windows_version() -> WindowsInfo {
@@ -68,6 +96,74 @@ pub fn system_language() -> &'static str {
     }
 }
 
+pub fn is_elevated() -> bool {
+    let mut token: HANDLE = core::ptr::null_mut();
+    let opened = unsafe { OpenProcessToken(GetCurrentProcess(), TOKEN_QUERY, &mut token) };
+    if opened == 0 || token.is_null() {
+        return false;
+    }
+
+    let mut elevation = TOKEN_ELEVATION { TokenIsElevated: 0 };
+    let mut ret_len = 0u32;
+    let ok = unsafe {
+        GetTokenInformation(
+            token,
+            TokenElevation,
+            &mut elevation as *mut _ as *mut c_void,
+            core::mem::size_of::<TOKEN_ELEVATION>() as u32,
+            &mut ret_len,
+        )
+    };
+    unsafe {
+        CloseHandle(token);
+    }
+    ok != 0 && elevation.TokenIsElevated != 0
+}
+
+pub fn resolve_mui_string(source: &str) -> String {
+    let trimmed = source.trim();
+    if !trimmed.starts_with('@') {
+        return trimmed.to_string();
+    }
+
+    let wide = to_wide(trimmed);
+    let mut buf = [0u16; 512];
+    let hr = unsafe {
+        SHLoadIndirectString(
+            wide.as_ptr(),
+            buf.as_mut_ptr(),
+            buf.len() as u32,
+            core::ptr::null_mut(),
+        )
+    };
+    if hr == 0 {
+        let len = buf.iter().position(|&c| c == 0).unwrap_or(buf.len());
+        let resolved = String::from_utf16_lossy(&buf[..len]);
+        if !resolved.is_empty() {
+            return resolved;
+        }
+    }
+    trimmed.to_string()
+}
+
+pub fn expand_env_vars(input: &str) -> String {
+    if !input.contains('%') {
+        return input.to_string();
+    }
+    let wide = to_wide(input);
+    let needed = unsafe { ExpandEnvironmentStringsW(wide.as_ptr(), core::ptr::null_mut(), 0) };
+    if needed == 0 {
+        return input.to_string();
+    }
+    let mut buf = vec![0u16; needed as usize];
+    let written = unsafe { ExpandEnvironmentStringsW(wide.as_ptr(), buf.as_mut_ptr(), needed) };
+    if written == 0 {
+        return input.to_string();
+    }
+    let end = buf.iter().position(|&c| c == 0).unwrap_or(buf.len());
+    String::from_utf16_lossy(&buf[..end])
+}
+
 pub fn enable_window_controls(hwnd_raw: isize) {
     let hwnd = hwnd_raw as *mut c_void as HWND;
     unsafe {
@@ -95,5 +191,31 @@ pub fn force_redraw(hwnd_raw: isize) {
             core::ptr::null_mut(),
             RDW_INVALIDATE | RDW_UPDATENOW | RDW_ALLCHILDREN,
         );
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn resolves_shell32_mui_string() {
+        let resolved = resolve_mui_string("@%SystemRoot%\\system32\\shell32.dll,-8964");
+        println!("MUI resolved: {resolved}");
+        assert!(!resolved.is_empty());
+        assert!(!resolved.starts_with('@'));
+    }
+
+    #[test]
+    fn expands_system_root() {
+        let expanded = expand_env_vars("%SystemRoot%\\explorer.exe");
+        println!("Expanded path: {expanded}");
+        assert!(!expanded.contains('%'));
+        assert!(expanded.to_ascii_lowercase().ends_with("explorer.exe"));
+    }
+
+    #[test]
+    fn reads_elevation_flag() {
+        println!("Is elevated: {}", is_elevated());
     }
 }
