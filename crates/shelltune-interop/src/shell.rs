@@ -1,4 +1,5 @@
 use std::os::windows::process::CommandExt;
+use std::path::Path;
 use std::process::Command;
 use std::time::Duration;
 use windows_sys::Win32::Foundation::{CloseHandle, GetLastError, ERROR_CANCELLED, SYSTEMTIME};
@@ -115,6 +116,28 @@ pub fn restart_explorer() -> Result<(), String> {
         .spawn()
         .map_err(|e| e.to_string())?;
     Ok(())
+}
+
+pub fn delete_shell_cache_file(path: &Path) -> Result<bool, String> {
+    if !path.exists() {
+        return Ok(false);
+    }
+
+    if std::fs::remove_file(path).is_ok() {
+        return Ok(false);
+    }
+
+    let _ = Command::new("taskkill.exe")
+        .args(["/F", "/IM", "explorer.exe"])
+        .creation_flags(CREATE_NO_WINDOW)
+        .status();
+
+    std::thread::sleep(Duration::from_millis(400));
+    let remove_res =
+        std::fs::remove_file(path).map_err(|e| format!("Failed to delete cache file: {e}"));
+    let _ = Command::new("explorer.exe").spawn();
+
+    remove_res.map(|()| true)
 }
 
 #[cfg(test)]

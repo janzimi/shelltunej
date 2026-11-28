@@ -831,3 +831,151 @@ html, body {
 .autosave-toast.visible { opacity: 1; transform: translate(-50%, 0); }
 .autosave-toast svg { width: 13px; height: 13px; flex-shrink: 0; fill: none; stroke: var(--green); stroke-width: 2.3; stroke-linecap: round; stroke-linejoin: round; }
 .autosave-toast.error svg { stroke: var(--danger); }
+
+/* === NAV_UI_STYLES === */
+.segmented.nav-segmented button {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.tab-dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--warn);
+  flex-shrink: 0;
+}
+.tab-dot.broken { background: var(--danger); }
+.tab-dot[hidden] { display: none; }
+
+.btn-warn {
+  background: var(--warn-soft);
+  border-color: rgba(217, 119, 6, 0.32);
+  color: var(--warn);
+}
+.btn-warn:hover { opacity: 0.88; }
+
+.stats-pill.ok { background: var(--green-soft); color: var(--green); }
+.stats-pill.warn { background: var(--warn-soft); color: var(--warn); }
+.stats-pill.danger { background: var(--danger-soft); color: var(--danger); }
+
+.diag-card {
+  border-radius: 14px;
+  background: var(--warn-soft);
+  border: 1px solid rgba(217, 119, 6, 0.3);
+  padding: 10px 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.diag-card.broken {
+  background: var(--danger-soft);
+  border-color: rgba(255, 59, 48, 0.32);
+}
+.diag-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+.diag-head-left {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  font-size: 12.5px;
+  font-weight: 700;
+  color: var(--text);
+}
+.diag-head-left svg {
+  width: 16px;
+  height: 16px;
+  flex-shrink: 0;
+  fill: none;
+  stroke: var(--warn);
+  stroke-width: 2.2;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+.diag-card.broken .diag-head-left svg { stroke: var(--danger); }
+
+.diag-list {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.diag-item {
+  background: var(--card);
+  border: 1px solid var(--hairline);
+  border-radius: 10px;
+  padding: 8px 10px;
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+}
+.diag-item-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+.diag-item-title { font-size: 12px; font-weight: 600; color: var(--text); }
+.diag-item-detail { font-size: 11px; line-height: 1.38; color: var(--text-2); }
+
+.item-issue-broken { font-size: 10.5px; color: var(--danger); line-height: 1.34; }
+.row.busy-item { opacity: 0.6; pointer-events: none; }
+.row-actions { display: flex; align-items: center; gap: 6px; flex-shrink: 0; }
+
+.mock-nav {
+  max-width: 260px;
+  box-shadow: var(--menu-shadow);
+  padding: 6px;
+  gap: 1px;
+}
+.mock-nav-item {
+  gap: 7px;
+  padding: 5px 8px;
+  font-size: 12px;
+  transition: background-color 0.12s ease;
+}
+.mock-nav-item.interactive { cursor: pointer; }
+.mock-nav-item.interactive:hover,
+.mock-nav-item.highlighted {
+  background: var(--accent-soft);
+  color: var(--accent);
+}
+.mock-nav-item.highlighted svg { color: var(--accent); }
+.mock-nav-item.sub {
+  padding-left: 24px;
+  font-size: 11.5px;
+  color: var(--text-2);
+}
+.mock-nav-item.muted { color: var(--text-3); }
+.mock-nav-item.broken-hint {
+  color: var(--danger);
+  background: var(--danger-soft);
+  font-size: 11px;
+}
+.mock-nav-item.broken-hint svg { color: var(--danger); }
+.mock-nav-label {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.modal-icon.warn {
+  background: var(--warn-soft);
+  color: var(--warn);
+}
+.modal-check-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 10px 12px;
+  border-radius: 10px;
+  background: var(--bg);
+  border: 1px solid var(--hairline);
+}

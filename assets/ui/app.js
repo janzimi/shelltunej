@@ -47,15 +47,51 @@ const I18N = {
     previewDiff: "Детали снимка",
     previewEmpty: "Нет видимых пунктов для выбранной области",
     previewNote: "Наведите на пункт слева, чтобы увидеть его место в меню.",
+    navPreviewNote: "Симуляция левой панели Проводника. Наведите на узел слева для подсветки.",
     mockMoreOptions: "Показать дополнительные параметры",
     mockProperties: "Свойства",
     mockRefresh: "Обновить",
-    mockHome: "Главная",
-    mockThisPc: "Этот компьютер",
-    mockNetwork: "Сеть",
+    mockPinnedSample: "Закреплённые папки",
+    mockDriveC: "Локальный диск (C:)",
     navReadyTitle: "Область навигации Проводника",
-    navStageTitle: "Модуль навигации и заводского сброса",
-    navStageDesc: "На Этапе 2 здесь появится управление узлами (Главная, Галерея, Этот компьютер, Облака) и восстановление сломанного Быстрого доступа.",
+    navFactoryReset: "Заводской сброс",
+    navHealthOk: "Всё в норме",
+    navHealthIssues: (n) => `проблем: ${n}`,
+    navDiagTitle: (n) => `Обнаружены проблемы навигации (${n})`,
+    navDiagFixBtn: "Исправить всё",
+    navBadgeBroken: "Сбой",
+    navBadgeConflict: "Конфликт",
+    navBadgeUac: "UAC",
+    navBadgeAutoFix: "Авто-исправление",
+    navBadgeManual: "Вручную",
+    navGroupCore: "Основные узлы",
+    navGroupCloud: "Облака и устройства",
+    navGroupBehavior: "Поведение Проводника и кэш",
+    navBehOpenThisPc: "Открывать Проводник в «Этот компьютер»",
+    navBehOpenThisPcDesc: "Вместо «Главной / Быстрого доступа» при открытии нового окна",
+    navBehRecent: "Показывать недавние файлы",
+    navBehRecentDesc: "Отображение недавно открытых документов в Быстром доступе",
+    navBehFrequent: "Показывать частые папки",
+    navBehFrequentDesc: "Автоматически добавлять часто используемые папки",
+    navBehAllFolders: "Показывать все папки в дереве",
+    navBehAllFoldersDesc: "Отображать Рабочий стол, Панель управления и профиль",
+    navBehExpand: "Раскрывать до открытой папки",
+    navBehExpandDesc: "Автоматически раскрывать ветку дерева до текущего каталога",
+    navCacheTitle: "Кэш Быстрого доступа (AutomaticDestinations)",
+    navCacheMissing: "Файл кэша отсутствует (создастся автоматически при работе Проводника)",
+    navCacheSize: (kb) => `Размер: ${kb} КБ · хранит список закреплённых папок`,
+    navCacheWarnSize: (kb) => `Размер: ${kb} КБ (разросся) · может вызывать задержки закрепления`,
+    navCacheShow: "Показать",
+    navCacheReset: "Сбросить кэш",
+    navResetModalTitle: "Заводской сброс области навигации",
+    navResetModalDesc: "Восстановит удалённые системные ветки NameSpace под вашу сборку Windows, снимет конфликты HubMode / NonEnum / IsPinned и вернёт стандартный вид боковой панели. Перед записью создаётся полный бэкап (JSON + .reg).",
+    navResetCacheTitle: "Также сбросить кэш Быстрого доступа",
+    navResetCacheCap: (kb) => kb > 0 ? `Файл (${kb} КБ) сохранится в backups. Закреплённые папки нужно будет закрепить заново.` : "Файл кэша сейчас отсутствует.",
+    navResetConfirm: "Выполнить сброс",
+    navResetDone: "Навигация сброшена к заводским настройкам",
+    navResetNothing: "Все параметры реестра уже соответствуют заводским",
+    qaCacheResetDone: "Кэш Быстрого доступа сброшен (копия в backups)",
+    navBrokenHint: "Сбой «Главной» · возможен призрачный разделитель",
     bakReadyTitle: "Журнал резервных копий",
     bakStageTitle: "Снимков пока нет",
     bakStageDesc: "Первый автоматический снимок появится сразу перед любым изменением реестра.",
@@ -73,7 +109,7 @@ const I18N = {
     applyUac: "Применить (UAC)",
     applying: "Применение...",
     cancel: "Отмена",
-    restartPrompt: "Изменены COM-расширения — перезапустите Проводник для обновления меню",
+    restartPrompt: "Изменения применены — перезапустите Проводник для обновления интерфейса",
     restartExplorer: "Перезапустить Проводник",
     restarting: "Перезапуск...",
     dismiss: "Скрыть",
@@ -145,15 +181,51 @@ const I18N = {
     previewDiff: "Snapshot Details",
     previewEmpty: "No visible items for this scope",
     previewNote: "Hover an item on the left to highlight its position in the menu.",
+    navPreviewNote: "Explorer sidebar simulation. Hover a node on the left to highlight it.",
     mockMoreOptions: "Show more options",
     mockProperties: "Properties",
     mockRefresh: "Refresh",
-    mockHome: "Home",
-    mockThisPc: "This PC",
-    mockNetwork: "Network",
+    mockPinnedSample: "Pinned folders",
+    mockDriveC: "Local Disk (C:)",
     navReadyTitle: "Explorer Navigation Pane",
-    navStageTitle: "Navigation & Factory Reset Module",
-    navStageDesc: "Stage 2 adds Home, Gallery, This PC, Cloud nodes control, and Quick Access repair.",
+    navFactoryReset: "Factory Reset",
+    navHealthOk: "Healthy",
+    navHealthIssues: (n) => `issues: ${n}`,
+    navDiagTitle: (n) => `Navigation issues detected (${n})`,
+    navDiagFixBtn: "Fix all",
+    navBadgeBroken: "Broken",
+    navBadgeConflict: "Conflict",
+    navBadgeUac: "UAC",
+    navBadgeAutoFix: "Auto-fix",
+    navBadgeManual: "Manual",
+    navGroupCore: "Core Nodes",
+    navGroupCloud: "Cloud & Devices",
+    navGroupBehavior: "Explorer Behavior & Cache",
+    navBehOpenThisPc: "Open File Explorer to This PC",
+    navBehOpenThisPcDesc: "Instead of Home / Quick Access when opening a new window",
+    navBehRecent: "Show recently used files",
+    navBehRecentDesc: "Display recent documents inside Quick Access",
+    navBehFrequent: "Show frequently used folders",
+    navBehFrequentDesc: "Automatically list frequently visited folders",
+    navBehAllFolders: "Show all folders in tree",
+    navBehAllFoldersDesc: "Display Desktop, Control Panel, and user profile",
+    navBehExpand: "Expand to open folder",
+    navBehExpandDesc: "Automatically expand the tree to the current directory",
+    navCacheTitle: "Quick Access Cache (AutomaticDestinations)",
+    navCacheMissing: "Cache file is absent (Explorer will recreate it automatically)",
+    navCacheSize: (kb) => `Size: ${kb} KB · stores pinned folders list`,
+    navCacheWarnSize: (kb) => `Size: ${kb} KB (oversized) · may delay newly pinned folders`,
+    navCacheShow: "Show",
+    navCacheReset: "Reset cache",
+    navResetModalTitle: "Navigation Pane Factory Reset",
+    navResetModalDesc: "Restores deleted NameSpace system keys for your Windows build, clears HubMode / NonEnum / IsPinned conflicts, and resets sidebar defaults. Automatic backup (JSON + .reg) is created first.",
+    navResetCacheTitle: "Also reset Quick Access cache",
+    navResetCacheCap: (kb) => kb > 0 ? `File (${kb} KB) will be backed up first. You will need to re-pin custom folders.` : "Cache file does not exist right now.",
+    navResetConfirm: "Run Factory Reset",
+    navResetDone: "Navigation restored to factory defaults",
+    navResetNothing: "All registry keys already match factory defaults",
+    qaCacheResetDone: "Quick Access cache reset (backup saved)",
+    navBrokenHint: "Home desync · phantom separator glitch possible",
     bakReadyTitle: "Backup History",
     bakStageTitle: "No snapshots yet",
     bakStageDesc: "The first automatic snapshot will be created before your first registry change.",
@@ -171,7 +243,7 @@ const I18N = {
     applyUac: "Apply (UAC)",
     applying: "Applying...",
     cancel: "Cancel",
-    restartPrompt: "COM extensions updated — restart Explorer to refresh menus",
+    restartPrompt: "Changes applied — restart Explorer to refresh UI",
     restartExplorer: "Restart Explorer",
     restarting: "Restarting...",
     dismiss: "Dismiss",
@@ -209,11 +281,26 @@ const SVG_FALLBACK_COM = '<svg viewBox="0 0 24 24"><path d="M12 2L2 7l10 5 10-5-
 const SVG_CHEVRON = '<svg class="mock-chevron" viewBox="0 0 24 24"><polyline points="9 18 15 12 9 6"/></svg>';
 const SVG_SHIELD = '<svg viewBox="0 0 24 24"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/></svg>';
 const SVG_REFRESH = '<svg viewBox="0 0 24 24"><polyline points="23 4 23 10 17 10"/><path d="M20.49 15a9 9 0 1 1-2.12-9.36L23 10"/></svg>';
+const SVG_WARN = '<svg viewBox="0 0 24 24"><path d="M12 9v4"/><path d="M12 17h.01"/><path d="M10.29 3.86L1.82 18a2 2 0 0 0 1.71 3h16.94a2 2 0 0 0 1.71-3L13.71 3.86a2 2 0 0 0-3.42 0z"/></svg>';
+
+const NAV_ICONS = {
+  home: '<svg viewBox="0 0 24 24"><path d="M3 9l9-7 9 7v11a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/></svg>',
+  gallery: '<svg viewBox="0 0 24 24"><rect x="3" y="3" width="18" height="18" rx="2"/><circle cx="8.5" cy="8.5" r="1.5"/><polyline points="21 15 16 10 5 21"/></svg>',
+  this_pc: '<svg viewBox="0 0 24 24"><rect x="2" y="3" width="20" height="14" rx="2"/><line x1="8" y1="21" x2="16" y2="21"/><line x1="12" y1="17" x2="12" y2="21"/></svg>',
+  libraries: '<svg viewBox="0 0 24 24"><path d="M4 19.5A2.5 2.5 0 0 1 6.5 17H20"/><path d="M6.5 2H20v20H6.5A2.5 2.5 0 0 1 4 19.5v-15A2.5 2.5 0 0 1 6.5 2z"/></svg>',
+  network: '<svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="10"/><line x1="2" y1="12" x2="22" y2="12"/><path d="M12 2a15.3 15.3 0 0 1 4 10 15.3 15.3 0 0 1-4 10 15.3 15.3 0 0 1-4-10 15.3 15.3 0 0 1 4-10z"/></svg>',
+  recycle_bin: '<svg viewBox="0 0 24 24"><polyline points="3 6 5 6 21 6"/><path d="M19 6l-1 14a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2L5 6"/><path d="M10 11v6"/><path d="M14 11v6"/></svg>',
+  linux_wsl: '<svg viewBox="0 0 24 24"><polyline points="4 17 10 11 4 5"/><line x1="12" y1="19" x2="20" y2="19"/></svg>',
+  cloud: '<svg viewBox="0 0 24 24"><path d="M18 10h-1.26A8 8 0 1 0 9 20h9a5 5 0 0 0 0-10z"/></svg>',
+  folder: '<svg viewBox="0 0 24 24"><path d="M22 19a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h5l2 3h9a2 2 0 0 1 2 2z"/></svg>',
+  drive: '<svg viewBox="0 0 24 24"><line x1="22" y1="12" x2="2" y2="12"/><path d="M5.45 5.11L2 12v6a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2v-6l-3.45-6.89A2 2 0 0 0 16.76 4H7.24a2 2 0 0 0-1.79 1.11z"/></svg>'
+};
 
 const shellEl = document.getElementById("window-shell");
 const titlebar = document.getElementById("titlebar");
 const osPill = document.getElementById("os-pill");
 const adminPill = document.getElementById("admin-pill");
+const navAnomalyDot = document.getElementById("nav-anomaly-dot");
 const hintBanner = document.getElementById("hint-banner");
 const btnHintClose = document.getElementById("btn-hint-close");
 const btnSettings = document.getElementById("btn-settings");
@@ -246,6 +333,13 @@ const mockMenu = document.getElementById("mock-menu");
 const previewOsBadge = document.getElementById("preview-os-badge");
 const previewNote = document.getElementById("preview-note");
 
+const navHealthPill = document.getElementById("nav-health-pill");
+const btnNavFactoryReset = document.getElementById("btn-nav-factory-reset");
+const btnRefreshNav = document.getElementById("btn-refresh-nav");
+const navList = document.getElementById("nav-list");
+const mockNav = document.getElementById("mock-nav");
+const navPreviewNote = document.getElementById("nav-preview-note");
+
 const bakList = document.getElementById("bak-list");
 const bakCount = document.getElementById("bak-count");
 const bakDiffCount = document.getElementById("bak-diff-count");
@@ -263,6 +357,12 @@ const confirmItemDesc = document.getElementById("confirm-item-desc");
 const btnConfirmCancel = document.getElementById("btn-confirm-cancel");
 const btnConfirmOk = document.getElementById("btn-confirm-ok");
 
+const navResetModal = document.getElementById("nav-reset-modal");
+const navResetCacheCaption = document.getElementById("nav-reset-cache-caption");
+const navResetCacheCheck = document.getElementById("nav-reset-cache-check");
+const btnNavResetCancel = document.getElementById("btn-nav-reset-cancel");
+const btnNavResetOk = document.getElementById("btn-nav-reset-ok");
+
 const views = {
   context: document.getElementById("view-context"),
   navigation: document.getElementById("view-navigation"),
@@ -275,18 +375,23 @@ let activeScope = "all_files";
 let settingsOpen = false;
 let isMaximized = false;
 let isScanning = false;
+let isScanningNav = false;
 let shiftPreview = false;
 let isApplyingBatch = false;
+let isNavBusy = false;
 let isRestartingExplorer = false;
 let needsExplorerRestart = false;
 let toastTimer = null;
 
 let currentItems = [];
+let navState = null;
 let backupsData = [];
 let selectedBackupId = null;
 let expandedIds = new Set();
+let expandedNavIds = new Set();
 let pendingHklm = new Map();
 let busyIds = new Set();
+let busyNavIds = new Set();
 let pendingConfirmAction = null;
 
 function post(msg) {
@@ -324,7 +429,7 @@ function showToast(text, isError = false) {
   toastTextEl.textContent = text;
   toastEl.classList.add("visible");
   clearTimeout(toastTimer);
-  toastTimer = setTimeout(() => toastEl.classList.remove("visible"), isError ? 3200 : 1900);
+  toastTimer = setTimeout(() => toastEl.classList.remove("visible"), isError ? 3200 : 2100);
 }
 
 function saveConfig() {
@@ -365,6 +470,10 @@ function iconMarkup(item) {
   const fallback = item.kind === "shell_ex_handler" ? SVG_FALLBACK_COM : SVG_FALLBACK_SHELL;
   if (!item.icon_url) return fallback;
   return `<img src="${escapeHtml(item.icon_url)}" loading="lazy" alt="" onerror="this.style.display='none';this.nextElementSibling.style.display='block';" /><span style="display:none">${fallback}</span>`;
+}
+
+function navNodeIcon(node) {
+  return NAV_ICONS[node.id] || NAV_ICONS.cloud;
 }
 
 function formatRegValue(val) {
@@ -438,12 +547,24 @@ function renderActionBar() {
 }
 
 function setHighlight(itemId, scrollPreview) {
-  document.querySelectorAll(".item-block.highlighted, .mock-item.highlighted").forEach((el) => {
-    el.classList.remove("highlighted");
-  });
+  ctxList.querySelectorAll(".item-block.highlighted").forEach((el) => el.classList.remove("highlighted"));
+  mockMenu.querySelectorAll(".mock-item.highlighted").forEach((el) => el.classList.remove("highlighted"));
   if (!itemId) return;
   const row = ctxList.querySelector(`.item-block[data-id="${CSS.escape(itemId)}"]`);
   const preview = mockMenu.querySelector(`.mock-item[data-id="${CSS.escape(itemId)}"]`);
+  if (row) row.classList.add("highlighted");
+  if (preview) {
+    preview.classList.add("highlighted");
+    if (scrollPreview) preview.scrollIntoView({ block: "nearest", behavior: "smooth" });
+  }
+}
+
+function setNavHighlight(nodeId, scrollPreview) {
+  navList.querySelectorAll(".item-block.highlighted").forEach((el) => el.classList.remove("highlighted"));
+  mockNav.querySelectorAll(".mock-nav-item.highlighted").forEach((el) => el.classList.remove("highlighted"));
+  if (!nodeId) return;
+  const row = navList.querySelector(`.item-block[data-nav-id="${CSS.escape(nodeId)}"]`);
+  const preview = mockNav.querySelector(`.mock-nav-item[data-nav-id="${CSS.escape(nodeId)}"]`);
   if (row) row.classList.add("highlighted");
   if (preview) {
     preview.classList.add("highlighted");
@@ -658,6 +779,303 @@ function renderContextList() {
   renderPreview();
 }
 
+function renderNavPreview() {
+  const t = tr();
+  const lang = resolvedLang();
+  navPreviewNote.textContent = t.navPreviewNote;
+  if (!navState) {
+    mockNav.innerHTML = `<div class="mock-nav-item muted"><span class="mock-nav-label">${escapeHtml(t.loading)}</span></div>`;
+    return;
+  }
+
+  const byId = new Map(navState.nodes.map((n) => [n.id, n]));
+  const nodeLabel = (n) => (lang === "ru" ? n.title_ru : n.title_en);
+  const sections = [];
+
+  const topGroup = [];
+  const home = byId.get("home");
+  if (home) {
+    if (home.visible) {
+      topGroup.push(`
+        <div class="mock-nav-item interactive" data-nav-id="home">
+          ${NAV_ICONS.home}
+          <span class="mock-nav-label">${escapeHtml(nodeLabel(home))}</span>
+        </div>
+      `);
+      topGroup.push(`
+        <div class="mock-nav-item sub">
+          ${NAV_ICONS.folder}
+          <span class="mock-nav-label">${escapeHtml(t.mockPinnedSample)}</span>
+        </div>
+      `);
+    } else if (home.health === "broken") {
+      topGroup.push(`
+        <div class="mock-nav-item interactive broken-hint" data-nav-id="home">
+          ${SVG_WARN}
+          <span class="mock-nav-label">${escapeHtml(t.navBrokenHint)}</span>
+        </div>
+      `);
+    }
+  }
+
+  const gallery = byId.get("gallery");
+  if (gallery && gallery.visible) {
+    topGroup.push(`
+      <div class="mock-nav-item interactive" data-nav-id="gallery">
+        ${NAV_ICONS.gallery}
+        <span class="mock-nav-label">${escapeHtml(nodeLabel(gallery))}</span>
+      </div>
+    `);
+  }
+  if (topGroup.length > 0) sections.push(topGroup.join(""));
+
+  const cloudNodes = navState.nodes.filter((n) => n.group === "cloud" && n.id !== "linux_wsl" && n.visible);
+  if (cloudNodes.length > 0) {
+    sections.push(cloudNodes.map((n) => `
+      <div class="mock-nav-item interactive" data-nav-id="${escapeHtml(n.id)}">
+        ${navNodeIcon(n)}
+        <span class="mock-nav-label">${escapeHtml(nodeLabel(n))}</span>
+      </div>
+    `).join(""));
+  }
+
+  const mainGroup = [];
+  const thisPc = byId.get("this_pc");
+  if (thisPc && thisPc.visible) {
+    mainGroup.push(`
+      <div class="mock-nav-item interactive" data-nav-id="this_pc">
+        ${NAV_ICONS.this_pc}
+        <span class="mock-nav-label">${escapeHtml(nodeLabel(thisPc))}</span>
+      </div>
+      <div class="mock-nav-item sub">
+        ${NAV_ICONS.drive}
+        <span class="mock-nav-label">${escapeHtml(t.mockDriveC)}</span>
+      </div>
+    `);
+  }
+
+  for (const id of ["libraries", "network", "recycle_bin", "linux_wsl"]) {
+    const node = byId.get(id);
+    if (node && node.visible) {
+      mainGroup.push(`
+        <div class="mock-nav-item interactive" data-nav-id="${escapeHtml(node.id)}">
+          ${navNodeIcon(node)}
+          <span class="mock-nav-label">${escapeHtml(nodeLabel(node))}</span>
+        </div>
+      `);
+    }
+  }
+  if (mainGroup.length > 0) sections.push(mainGroup.join(""));
+
+  mockNav.innerHTML = sections.length > 0
+    ? sections.join('<div class="mock-sep"></div>')
+    : `<div class="mock-nav-item muted"><span class="mock-nav-label">${escapeHtml(t.previewEmpty)}</span></div>`;
+}
+
+function renderNavNodeBlock(node) {
+  const t = tr();
+  const lang = resolvedLang();
+  const title = lang === "ru" ? node.title_ru : node.title_en;
+  const desc = lang === "ru" ? node.desc_ru : node.desc_en;
+  const issues = lang === "ru" ? node.issues_ru : node.issues_en;
+  const isBusy = isNavBusy || busyNavIds.has(node.id);
+  const expanded = expandedNavIds.has(node.id);
+
+  let healthBadge = "";
+  if (node.health === "broken") {
+    healthBadge = `<span class="badge badge-critical">${escapeHtml(t.navBadgeBroken)}</span>`;
+  } else if (node.health === "conflict") {
+    healthBadge = `<span class="badge badge-caution">${escapeHtml(t.navBadgeConflict)}</span>`;
+  }
+
+  const uacBadge = !STATE.is_elevated && node.requires_elevation_to_toggle
+    ? `<span class="badge badge-meta">${escapeHtml(t.navBadgeUac)}</span>`
+    : "";
+
+  const issuesHtml = issues.length > 0
+    ? `<div class="${node.health === "broken" ? "item-issue-broken" : "item-shared"}">${escapeHtml(issues[0])}</div>`
+    : "";
+
+  return `
+    <div class="item-block ${node.visible ? "" : "disabled-item"} ${expanded ? "expanded" : ""} ${isBusy ? "busy-item" : ""}" data-nav-id="${escapeHtml(node.id)}">
+      <div class="item-main">
+        <div class="item-icon">${navNodeIcon(node)}</div>
+        <div class="item-body">
+          <div class="item-top">
+            <span class="item-title" title="${escapeHtml(title)}">${escapeHtml(title)}</span>
+            ${healthBadge}
+            ${uacBadge}
+          </div>
+          <div class="item-desc">${escapeHtml(desc)}</div>
+          ${issuesHtml}
+        </div>
+        <label class="switch" data-switch="1">
+          <input type="checkbox" ${node.visible ? "checked" : ""} ${isBusy ? "disabled" : ""} data-nav-toggle="${escapeHtml(node.id)}" />
+          <span class="track"><span class="thumb"></span></span>
+        </label>
+      </div>
+      <div class="item-details">
+        <div class="detail-line"><span class="detail-k">${escapeHtml(t.detailClsid)}:</span><span class="detail-v">${escapeHtml(node.clsid)}</span></div>
+        ${issues.slice(1).map((line) => `<div class="detail-line"><span class="detail-v">${escapeHtml(line)}</span></div>`).join("")}
+      </div>
+    </div>
+  `;
+}
+
+function renderNavigation() {
+  const t = tr();
+  const lang = resolvedLang();
+
+  if (isScanningNav || !navState) {
+    navHealthPill.className = "stats-pill";
+    navHealthPill.textContent = "...";
+    navList.innerHTML = `<div class="card"><div class="empty-state"><div class="empty-desc">${escapeHtml(t.loading)}</div></div></div>`;
+    renderNavPreview();
+    return;
+  }
+
+  const anomalies = navState.anomalies || [];
+  const hasBroken = anomalies.some((a) => a.severity === "broken");
+  const hasIssues = anomalies.length > 0;
+
+  navAnomalyDot.hidden = !hasIssues;
+  navAnomalyDot.classList.toggle("broken", hasBroken);
+  requestAnimationFrame(syncNavThumb);
+
+  navHealthPill.className = `stats-pill ${hasBroken ? "danger" : hasIssues ? "warn" : "ok"}`;
+  navHealthPill.textContent = hasIssues ? t.navHealthIssues(anomalies.length) : t.navHealthOk;
+  btnNavFactoryReset.disabled = isNavBusy;
+
+  const blocks = [];
+
+  if (hasIssues) {
+    const diagRows = anomalies.map((a) => {
+      const aTitle = lang === "ru" ? a.title_ru : a.title_en;
+      const aDetail = lang === "ru" ? a.detail_ru : a.detail_en;
+      const fixBadge = a.auto_fixable
+        ? `<span class="badge badge-safe">${escapeHtml(t.navBadgeAutoFix)}</span>`
+        : `<span class="badge badge-critical">${escapeHtml(t.navBadgeManual)}</span>`;
+      return `
+        <div class="diag-item">
+          <div class="diag-item-top">
+            <span class="diag-item-title">${escapeHtml(aTitle)}</span>
+            ${fixBadge}
+          </div>
+          <div class="diag-item-detail">${escapeHtml(aDetail)}</div>
+        </div>
+      `;
+    }).join("");
+
+    blocks.push(`
+      <div class="diag-card ${hasBroken ? "broken" : ""}">
+        <div class="diag-head">
+          <div class="diag-head-left">${SVG_WARN}<span>${escapeHtml(t.navDiagTitle(anomalies.length))}</span></div>
+          <button type="button" class="btn btn-sm btn-primary" id="btn-diag-fix-all" ${isNavBusy ? "disabled" : ""}>${escapeHtml(t.navDiagFixBtn)}</button>
+        </div>
+        <div class="diag-list">${diagRows}</div>
+      </div>
+    `);
+  }
+
+  const coreNodes = navState.nodes.filter((n) => n.group === "core");
+  const cloudNodes = navState.nodes.filter((n) => n.group === "cloud");
+
+  if (coreNodes.length > 0) {
+    blocks.push(`
+      <div>
+        <div class="group-head">
+          <h2 class="group-title">${escapeHtml(t.navGroupCore)}</h2>
+          <span class="group-count">${coreNodes.length}</span>
+        </div>
+        <div class="card">${coreNodes.map(renderNavNodeBlock).join("")}</div>
+      </div>
+    `);
+  }
+
+  if (cloudNodes.length > 0) {
+    blocks.push(`
+      <div>
+        <div class="group-head">
+          <h2 class="group-title">${escapeHtml(t.navGroupCloud)}</h2>
+          <span class="group-count">${cloudNodes.length}</span>
+        </div>
+        <div class="card">${cloudNodes.map(renderNavNodeBlock).join("")}</div>
+      </div>
+    `);
+  }
+
+  const beh = navState.behavior;
+  const behRows = [
+    { key: "open_to_this_pc", title: t.navBehOpenThisPc, desc: t.navBehOpenThisPcDesc, val: beh.open_to_this_pc },
+    { key: "show_recent_files", title: t.navBehRecent, desc: t.navBehRecentDesc, val: beh.show_recent_files },
+    { key: "show_frequent_folders", title: t.navBehFrequent, desc: t.navBehFrequentDesc, val: beh.show_frequent_folders },
+    { key: "show_all_folders", title: t.navBehAllFolders, desc: t.navBehAllFoldersDesc, val: beh.show_all_folders },
+    { key: "expand_to_current", title: t.navBehExpand, desc: t.navBehExpandDesc, val: beh.expand_to_current }
+  ].map((b) => {
+    const busy = isNavBusy || busyNavIds.has(`beh:${b.key}`);
+    return `
+      <div class="row ${busy ? "busy-item" : ""}">
+        <div class="row-text">
+          <span class="row-title">${escapeHtml(b.title)}</span>
+          <span class="row-caption">${escapeHtml(b.desc)}</span>
+        </div>
+        <label class="switch" data-switch="1">
+          <input type="checkbox" ${b.val ? "checked" : ""} ${busy ? "disabled" : ""} data-nav-beh="${escapeHtml(b.key)}" />
+          <span class="track"><span class="thumb"></span></span>
+        </label>
+      </div>
+    `;
+  }).join("");
+
+  const cache = navState.qa_cache;
+  const cacheKb = cache.exists ? Math.max(1, Math.round(cache.size_bytes / 1024)) : 0;
+  const cacheWarn = cache.exists && cache.size_bytes >= 24576;
+  const cacheDesc = !cache.exists
+    ? t.navCacheMissing
+    : cacheWarn
+      ? t.navCacheWarnSize(cacheKb)
+      : t.navCacheSize(cacheKb);
+
+  const cacheRow = `
+    <div class="row ${isNavBusy ? "busy-item" : ""}">
+      <div class="row-text">
+        <span class="row-title">${escapeHtml(t.navCacheTitle)}</span>
+        <span class="row-caption" style="${cacheWarn ? "color: var(--warn);" : ""}">${escapeHtml(cacheDesc)}</span>
+      </div>
+      <div class="row-actions">
+        ${cache.exists ? `<button type="button" class="btn btn-sm" data-reveal-path="${escapeHtml(cache.path)}">${escapeHtml(t.navCacheShow)}</button>` : ""}
+        <button type="button" class="btn btn-sm ${cacheWarn ? "btn-warn" : ""}" id="btn-reset-qa-cache" ${!cache.exists || isNavBusy ? "disabled" : ""}>${escapeHtml(t.navCacheReset)}</button>
+      </div>
+    </div>
+  `;
+
+  blocks.push(`
+    <div>
+      <div class="group-head">
+        <h2 class="group-title">${escapeHtml(t.navGroupBehavior)}</h2>
+      </div>
+      <div class="card">${behRows}${cacheRow}</div>
+    </div>
+  `);
+
+  navList.innerHTML = blocks.join("");
+  renderNavPreview();
+}
+
+function openNavResetModal() {
+  const t = tr();
+  const cache = navState && navState.qa_cache;
+  const kb = cache && cache.exists ? Math.max(1, Math.round(cache.size_bytes / 1024)) : 0;
+  navResetCacheCaption.textContent = t.navResetCacheCap(kb);
+  navResetCacheCheck.disabled = !cache || !cache.exists;
+  navResetCacheCheck.checked = Boolean(cache && cache.exists && cache.size_bytes >= 24576);
+  navResetModal.hidden = false;
+}
+
+function closeNavResetModal() {
+  navResetModal.hidden = true;
+}
+
 function renderBackupDiff() {
   const t = tr();
   const snap = backupsData.find((b) => b.id === selectedBackupId);
@@ -744,6 +1162,14 @@ function requestScan(scope, silent = false) {
   post({ type: "scan_context", scope });
 }
 
+function requestNavScan(silent = false) {
+  if (!silent) {
+    isScanningNav = true;
+    renderNavigation();
+  }
+  post({ type: "scan_navigation" });
+}
+
 function commitToggle(item, nextEnabled) {
   const needsUac = !STATE.is_elevated && item.requires_elevation;
   if (needsUac) {
@@ -782,6 +1208,55 @@ window.__onContextItems = (payload) => {
   isScanning = false;
   currentItems = Array.isArray(payload.items) ? payload.items : [];
   renderContextList();
+};
+
+window.__onNavigationState = (state) => {
+  isScanningNav = false;
+  navState = state;
+  renderNavigation();
+};
+
+window.__onNavApplyFinished = (res) => {
+  const t = tr();
+  isNavBusy = false;
+  if (res.target_id) {
+    busyNavIds.delete(res.target_id);
+    busyNavIds.delete(`beh:${res.target_id}`);
+  } else {
+    busyNavIds.clear();
+  }
+
+  if (res.cancelled) {
+    showToast(t.uacCancelled, true);
+    renderNavigation();
+    return;
+  }
+
+  if (!res.ok) {
+    showToast(res.error || t.applyError, true);
+    renderNavigation();
+    return;
+  }
+
+  if (res.needs_explorer_restart) {
+    needsExplorerRestart = true;
+    renderActionBar();
+  }
+
+  if (res.action === "factory_reset") {
+    if (res.applied_count > 0 || res.cache_reset) {
+      showToast(t.navResetDone);
+    } else {
+      showToast(t.navResetNothing);
+    }
+  } else if (res.action === "reset_qa_cache") {
+    showToast(t.qaCacheResetDone);
+  } else if (res.applied_count > 0) {
+    showToast(t.appliedDone);
+  }
+
+  requestNavScan(true);
+  post({ type: "list_backups" });
 };
 
 window.__onBackups = (list) => {
@@ -824,6 +1299,9 @@ window.__onApplyFinished = (res) => {
 
   renderActionBar();
   requestScan(activeScope, true);
+  if (res.is_rollback) {
+    requestNavScan(true);
+  }
   post({ type: "list_backups" });
 };
 
@@ -891,6 +1369,7 @@ function applyUI() {
 
   showCritical.checked = config.show_critical_items;
   renderContextList();
+  renderNavigation();
   renderBackups();
   renderActionBar();
 }
@@ -938,7 +1417,9 @@ tabButtons.forEach((btn) => btn.addEventListener("click", () => {
   activeTab = btn.dataset.tab;
   settingsOpen = false;
   applyViews();
-  if (activeTab === "backups") {
+  if (activeTab === "navigation") {
+    requestNavScan(Boolean(navState));
+  } else if (activeTab === "backups") {
     post({ type: "list_backups" });
   }
 }));
@@ -1025,6 +1506,90 @@ mockMenu.addEventListener("click", (e) => {
   if (row) row.scrollIntoView({ block: "center", behavior: "smooth" });
 });
 
+btnRefreshNav.addEventListener("click", () => requestNavScan(false));
+btnNavFactoryReset.addEventListener("click", openNavResetModal);
+
+navList.addEventListener("change", (e) => {
+  const nodeInput = e.target.closest("input[data-nav-toggle]");
+  if (nodeInput) {
+    const nodeId = nodeInput.dataset.navToggle;
+    busyNavIds.add(nodeId);
+    renderNavigation();
+    post({ type: "toggle_nav_node", node_id: nodeId, enable: nodeInput.checked });
+    return;
+  }
+  const behInput = e.target.closest("input[data-nav-beh]");
+  if (behInput) {
+    const key = behInput.dataset.navBeh;
+    busyNavIds.add(`beh:${key}`);
+    renderNavigation();
+    post({ type: "toggle_nav_behavior", key, enabled: behInput.checked });
+  }
+});
+
+navList.addEventListener("click", (e) => {
+  if (e.target.closest("#btn-diag-fix-all")) {
+    openNavResetModal();
+    return;
+  }
+  const revealBtn = e.target.closest("[data-reveal-path]");
+  if (revealBtn) {
+    post({ type: "reveal_file", path: revealBtn.dataset.revealPath });
+    return;
+  }
+  if (e.target.closest("#btn-reset-qa-cache")) {
+    if (isNavBusy) return;
+    isNavBusy = true;
+    renderNavigation();
+    post({ type: "reset_quick_access_cache" });
+    return;
+  }
+  if (e.target.closest("[data-switch]")) return;
+  const main = e.target.closest(".item-main");
+  if (!main) return;
+  const block = main.closest(".item-block[data-nav-id]");
+  if (!block) return;
+  const id = block.dataset.navId;
+  if (expandedNavIds.has(id)) {
+    expandedNavIds.delete(id);
+    block.classList.remove("expanded");
+  } else {
+    expandedNavIds.add(id);
+    block.classList.add("expanded");
+  }
+});
+
+navList.addEventListener("mouseover", (e) => {
+  const block = e.target.closest(".item-block[data-nav-id]");
+  if (block) setNavHighlight(block.dataset.navId, true);
+});
+navList.addEventListener("mouseleave", () => setNavHighlight(null, false));
+
+mockNav.addEventListener("mouseover", (e) => {
+  const item = e.target.closest(".mock-nav-item[data-nav-id]");
+  if (item) setNavHighlight(item.dataset.navId, false);
+});
+mockNav.addEventListener("mouseleave", () => setNavHighlight(null, false));
+mockNav.addEventListener("click", (e) => {
+  const item = e.target.closest(".mock-nav-item[data-nav-id]");
+  if (!item) return;
+  const row = navList.querySelector(`.item-block[data-nav-id="${CSS.escape(item.dataset.navId)}"]`);
+  if (row) row.scrollIntoView({ block: "center", behavior: "smooth" });
+});
+
+btnNavResetCancel.addEventListener("click", closeNavResetModal);
+navResetModal.addEventListener("click", (e) => {
+  if (e.target === navResetModal) closeNavResetModal();
+});
+btnNavResetOk.addEventListener("click", () => {
+  const resetCache = Boolean(navResetCacheCheck.checked && !navResetCacheCheck.disabled);
+  closeNavResetModal();
+  if (isNavBusy) return;
+  isNavBusy = true;
+  renderNavigation();
+  post({ type: "factory_reset_navigation", reset_qa_cache: resetCache });
+});
+
 bakList.addEventListener("click", (e) => {
   const regBtn = e.target.closest("[data-bak-reg]");
   if (regBtn) {
@@ -1088,5 +1653,6 @@ window.addEventListener("resize", syncNavThumb);
 applyUI();
 requestAnimationFrame(syncNavThumb);
 requestScan(activeScope);
+requestNavScan(true);
 post({ type: "list_backups" });
 setTimeout(() => post({ type: "ready" }), 0);

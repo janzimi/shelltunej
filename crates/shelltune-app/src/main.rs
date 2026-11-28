@@ -2,9 +2,11 @@
 
 use serde::{Deserialize, Serialize};
 use shelltune_core::{
-    apply_plan, build_rollback_plan, build_toggle_mutations, list_backups, load_config,
-    plan_requires_elevation, save_config, scan_context_menu, AppConfig, AppPaths, ApplyPlan,
-    ApplyReport, BackupSnapshot, ContextMenuItem, ContextScope, RegMutation,
+    apply_plan, build_nav_behavior_plan, build_nav_node_toggle_plan,
+    build_navigation_factory_reset_plan, build_rollback_plan, build_toggle_mutations, list_backups,
+    load_config, plan_requires_elevation, reset_quick_access_cache, save_config,
+    scan_context_menu, scan_navigation_pane, AppConfig, AppPaths, ApplyPlan, ApplyReport,
+    BackupSnapshot, ContextMenuItem, ContextScope, NavigationState, RegMutation,
 };
 use shelltune_interop::{
     enable_window_controls, extract_icon_png, force_redraw, is_elevated, local_timestamp,
@@ -115,6 +117,20 @@ struct ApplyFinishedPayload {
 }
 
 #[derive(Serialize)]
+struct NavApplyFinishedPayload {
+    ok: bool,
+    cancelled: bool,
+    applied_count: usize,
+    backup_id: Option<String>,
+    cache_backup_path: Option<String>,
+    cache_reset: bool,
+    needs_explorer_restart: bool,
+    error: Option<String>,
+    action: String,
+    target_id: Option<String>,
+}
+
+#[derive(Serialize)]
 struct RestartExplorerPayload {
     ok: bool,
     error: Option<String>,
@@ -132,6 +148,11 @@ enum IpcMessage {
     SaveConfig { config: AppConfig },
     ScanContext { scope: String },
     ApplyChanges { requests: Vec<ToggleRequest> },
+    ScanNavigation,
+    ToggleNavNode { node_id: String, enable: bool },
+    ToggleNavBehavior { key: String, enabled: bool },
+    FactoryResetNavigation { reset_qa_cache: bool },
+    ResetQuickAccessCache,
     ListBackups,
     RollbackBackup { backup_id: String },
     RevealFile { path: String },
@@ -144,6 +165,8 @@ enum AppEvent {
     ShowFallback,
     ContextScanned(ContextScanPayload),
     ApplyFinished(ApplyFinishedPayload),
+    NavigationScanned(NavigationState),
+    NavApplyFinished(NavApplyFinishedPayload),
     BackupsLoaded(Vec<BackupSnapshot>),
     ExplorerRestarted(RestartExplorerPayload),
 }
@@ -458,6 +481,20 @@ fn main() {
                 let js = format!("window.__onApplyFinished({})", json_for_js(&payload));
                 let _ = state.webview.evaluate_script(&js);
             }
+            Event::UserEvent(AppEvent::NavigationScanned(nav_state)) => {
+                let js = format!(
+                    "window.__onNavigationState && window.__onNavigationState({})",
+                    json_for_js(&nav_state)
+                );
+                let _ = state.webview.evaluate_script(&js);
+            }
+            Event::UserEvent(AppEvent::NavApplyFinished(payload)) => {
+                let js = format!(
+                    "window.__onNavApplyFinished && window.__onNavApplyFinished({})",
+                    json_for_js(&payload)
+                );
+                let _ = state.webview.evaluate_script(&js);
+            }
             Event::UserEvent(AppEvent::BackupsLoaded(backups)) => {
                 let js = format!("window.__onBackups({})", json_for_js(&backups));
                 let _ = state.webview.evaluate_script(&js);
@@ -610,6 +647,204 @@ fn main() {
                                 applied_ids,
                             },
                         ));
+                    });
+                }
+                IpcMessage::ScanNavigation => {
+                    let nav_proxy = proxy.clone();
+                    std::thread::spawn(move || {
+                        let nav_state = scan_navigation_pane();
+                        let _ = nav_proxy.send_event(AppEvent::NavigationScanned(nav_state));
+                    });
+                }
+                IpcMessage::ToggleNavNode { node_id, enable } => {
+                    let nav_proxy = proxy.clone();
+                    let backups_dir = paths.backups_dir.clone();
+                    std::thread::spawn(move || match build_nav_node_toggle_plan(
+                        &backups_dir,
+                        &node_id,
+                        enable,
+                    ) {
+                        Ok(plan) => {
+                            let (report, cancelled) = execute_plan(plan, elevated);
+                            let _ = nav_proxy.send_event(AppEvent::NavApplyFinished(
+                                NavApplyFinishedPayload {
+                                    ok: report.ok,
+                                    cancelled,
+                                    applied_count: report.applied_count,
+                                    backup_id: report.backup_id,
+                                    cache_backup_path: None,
+                                    cache_reset: false,
+                                    needs_explorer_restart: report.needs_explorer_restart,
+                                    error: report.error,
+                                    action: "toggle_node".to_string(),
+                                    target_id: Some(node_id),
+                                },
+                            ));
+                        }
+                        Err(err) => {
+                            let _ = nav_proxy.send_event(AppEvent::NavApplyFinished(
+                                NavApplyFinishedPayload {
+                                    ok: false,
+                                    cancelled: false,
+                                    applied_count: 0,
+                                    backup_id: None,
+                                    cache_backup_path: None,
+                                    cache_reset: false,
+                                    needs_explorer_restart: false,
+                                    error: Some(err),
+                                    action: "toggle_node".to_string(),
+                                    target_id: Some(node_id),
+                                },
+                            ));
+                        }
+                    });
+                }
+                IpcMessage::ToggleNavBehavior { key, enabled } => {
+                    let nav_proxy = proxy.clone();
+                    let backups_dir = paths.backups_dir.clone();
+                    std::thread::spawn(move || match build_nav_behavior_plan(
+                        &backups_dir,
+                        &key,
+                        enabled,
+                    ) {
+                        Ok(plan) => {
+                            let (report, cancelled) = execute_plan(plan, elevated);
+                            let _ = nav_proxy.send_event(AppEvent::NavApplyFinished(
+                                NavApplyFinishedPayload {
+                                    ok: report.ok,
+                                    cancelled,
+                                    applied_count: report.applied_count,
+                                    backup_id: report.backup_id,
+                                    cache_backup_path: None,
+                                    cache_reset: false,
+                                    needs_explorer_restart: report.needs_explorer_restart,
+                                    error: report.error,
+                                    action: "toggle_behavior".to_string(),
+                                    target_id: Some(key),
+                                },
+                            ));
+                        }
+                        Err(err) => {
+                            let _ = nav_proxy.send_event(AppEvent::NavApplyFinished(
+                                NavApplyFinishedPayload {
+                                    ok: false,
+                                    cancelled: false,
+                                    applied_count: 0,
+                                    backup_id: None,
+                                    cache_backup_path: None,
+                                    cache_reset: false,
+                                    needs_explorer_restart: false,
+                                    error: Some(err),
+                                    action: "toggle_behavior".to_string(),
+                                    target_id: Some(key),
+                                },
+                            ));
+                        }
+                    });
+                }
+                IpcMessage::FactoryResetNavigation { reset_qa_cache } => {
+                    let nav_proxy = proxy.clone();
+                    let backups_dir = paths.backups_dir.clone();
+                    std::thread::spawn(move || {
+                        let plan = build_navigation_factory_reset_plan(&backups_dir);
+                        let (report, cancelled) = execute_plan(plan, elevated);
+
+                        if cancelled || !report.ok {
+                            let _ = nav_proxy.send_event(AppEvent::NavApplyFinished(
+                                NavApplyFinishedPayload {
+                                    ok: report.ok,
+                                    cancelled,
+                                    applied_count: report.applied_count,
+                                    backup_id: report.backup_id,
+                                    cache_backup_path: None,
+                                    cache_reset: false,
+                                    needs_explorer_restart: report.needs_explorer_restart,
+                                    error: report.error,
+                                    action: "factory_reset".to_string(),
+                                    target_id: None,
+                                },
+                            ));
+                            return;
+                        }
+
+                        let mut cache_backup_path = None;
+                        let mut cache_reset = false;
+                        let mut needs_restart =
+                            report.needs_explorer_restart || report.applied_count > 0;
+                        let mut final_ok = true;
+                        let mut final_error = None;
+
+                        if reset_qa_cache {
+                            match reset_quick_access_cache(&backups_dir) {
+                                Ok(cache_rep) => {
+                                    cache_backup_path = cache_rep.backed_up_path;
+                                    cache_reset = cache_rep.removed;
+                                    if cache_rep.explorer_restarted {
+                                        needs_restart = false;
+                                    } else if cache_rep.removed {
+                                        needs_restart = true;
+                                    }
+                                }
+                                Err(e) => {
+                                    final_ok = false;
+                                    final_error = Some(e);
+                                }
+                            }
+                        }
+
+                        let _ = nav_proxy.send_event(AppEvent::NavApplyFinished(
+                            NavApplyFinishedPayload {
+                                ok: final_ok,
+                                cancelled: false,
+                                applied_count: report.applied_count,
+                                backup_id: report.backup_id,
+                                cache_backup_path,
+                                cache_reset,
+                                needs_explorer_restart: needs_restart,
+                                error: final_error,
+                                action: "factory_reset".to_string(),
+                                target_id: None,
+                            },
+                        ));
+                    });
+                }
+                IpcMessage::ResetQuickAccessCache => {
+                    let nav_proxy = proxy.clone();
+                    let backups_dir = paths.backups_dir.clone();
+                    std::thread::spawn(move || match reset_quick_access_cache(&backups_dir) {
+                        Ok(cache_rep) => {
+                            let _ = nav_proxy.send_event(AppEvent::NavApplyFinished(
+                                NavApplyFinishedPayload {
+                                    ok: true,
+                                    cancelled: false,
+                                    applied_count: 0,
+                                    backup_id: None,
+                                    cache_backup_path: cache_rep.backed_up_path,
+                                    cache_reset: cache_rep.removed,
+                                    needs_explorer_restart: cache_rep.removed
+                                        && !cache_rep.explorer_restarted,
+                                    error: None,
+                                    action: "reset_qa_cache".to_string(),
+                                    target_id: None,
+                                },
+                            ));
+                        }
+                        Err(err) => {
+                            let _ = nav_proxy.send_event(AppEvent::NavApplyFinished(
+                                NavApplyFinishedPayload {
+                                    ok: false,
+                                    cancelled: false,
+                                    applied_count: 0,
+                                    backup_id: None,
+                                    cache_backup_path: None,
+                                    cache_reset: false,
+                                    needs_explorer_restart: false,
+                                    error: Some(err),
+                                    action: "reset_qa_cache".to_string(),
+                                    target_id: None,
+                                },
+                            ));
+                        }
                     });
                 }
                 IpcMessage::ListBackups => {

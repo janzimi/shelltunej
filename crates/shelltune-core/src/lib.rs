@@ -1,6 +1,8 @@
 pub mod apply;
 pub mod config;
 pub mod known;
+pub mod navigation;
+pub mod qa_cache;
 pub mod scanner;
 
 pub use apply::{
@@ -10,6 +12,12 @@ pub use apply::{
 };
 pub use config::{load_config, save_config, AppConfig, AppPaths};
 pub use known::RiskLevel;
+pub use navigation::{
+    build_nav_behavior_plan, build_nav_node_toggle_plan, build_navigation_factory_reset_plan,
+    quick_access_cache_path, scan_navigation_pane, NavAnomaly, NavBehavior, NavHealth, NavNode,
+    NavNodeGroup, NavigationState, QuickAccessCacheInfo,
+};
+pub use qa_cache::{reset_quick_access_cache, QuickAccessResetReport};
 pub use scanner::{
     scan_context_menu, ContextMenuItem, ContextScope, DisableReason, ItemKind, RegistryHive,
 };
