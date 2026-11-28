@@ -188,10 +188,10 @@
     },
     "{474C98EE-CF3D-41F5-80E3-4AAB0AB04301}": {
       "risk": "caution",
-      "title_ru": "Закрепить на панели быстрого доступа",
-      "title_en": "Pin to Quick Access",
-      "desc_ru": "Добавляет пункт закрепления папки в левой панели Проводника.",
-      "desc_en": "Adds the Pin to Quick Access command for folders."
+      "title_ru": "Автономные файлы (Offline Files)",
+      "title_en": "Offline Files",
+      "desc_ru": "Системное расширение кэширования сетевых файлов для работы в автономном режиме.",
+      "desc_en": "Built-in Windows extension for caching network files for offline use."
     },
     "{09A47860-11B0-4DA5-AFA5-26D86198A780}": {
       "risk": "caution",
@@ -230,10 +230,10 @@
     },
     "{CA6CC9F1-867A-481E-951E-A28C5E4F01EA}": {
       "risk": "safe",
-      "title_ru": "Git (Shell Extension)",
-      "title_en": "Git (Shell Extension)",
-      "desc_ru": "Интеграция Git в контекстное меню.",
-      "desc_en": "Git context menu integration."
+      "title_ru": "Изменить в Блокноте",
+      "title_en": "Edit in Notepad",
+      "desc_ru": "Быстрое открытие файла в современном Блокноте Windows 11.",
+      "desc_en": "Opens the selected file in Windows 11 Notepad."
     },
     "{59099400-57FF-11CE-BD94-0020AF85B590}": {
       "risk": "caution",
@@ -243,11 +243,11 @@
       "desc_en": "Built-in Windows drive extension."
     },
     "{A470F8CF-A1E8-4F65-8335-227475AA5C46}": {
-      "risk": "safe",
-      "title_ru": "Рабочие папки (Work Folders)",
-      "title_en": "Work Folders",
-      "desc_ru": "Корпоративная синхронизация рабочих папок Windows.",
-      "desc_en": "Windows corporate Work Folders sync menu."
+      "risk": "caution",
+      "title_ru": "Шифрование (EFS)",
+      "title_en": "Encryption Menu (EFS)",
+      "desc_ru": "Системный пункт шифрования файлов и папок средствами NTFS (EFS).",
+      "desc_en": "Built-in NTFS file and folder encryption (EFS) context menu."
     }
   }
 }

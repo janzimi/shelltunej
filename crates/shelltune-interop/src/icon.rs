@@ -1,10 +1,18 @@
 use crate::expand_env_vars;
 use core::ffi::c_void;
+use std::fs;
+use std::path::{Path, PathBuf};
 use windows_sys::Win32::Graphics::Gdi::{
     DeleteObject, GetDC, GetDIBits, GetObjectW, ReleaseDC, BITMAP, BITMAPINFO, BITMAPINFOHEADER,
     BI_RGB, DIB_RGB_COLORS, RGBQUAD,
 };
+use windows_sys::Win32::System::Registry::{
+    RegCloseKey, RegOpenKeyExW, RegQueryValueExW, HKEY, HKEY_CURRENT_USER, HKEY_LOCAL_MACHINE,
+    KEY_READ, REG_EXPAND_SZ, REG_SZ,
+};
 use windows_sys::Win32::UI::WindowsAndMessaging::{DestroyIcon, GetIconInfo, HICON, ICONINFO};
+
+const PNG_MAGIC: [u8; 8] = [137, 80, 78, 71, 13, 10, 26, 10];
 
 #[link(name = "user32")]
 extern "system" {
@@ -17,6 +25,18 @@ extern "system" {
         piconid: *mut u32,
         n_icons: u32,
         flags: u32,
+    ) -> u32;
+}
+
+#[link(name = "kernel32")]
+extern "system" {
+    fn SearchPathW(
+        lp_path: *const u16,
+        lp_file_name: *const u16,
+        lp_extension: *const u16,
+        n_buffer_length: u32,
+        lp_buffer: *mut u16,
+        lp_file_part: *mut *mut u16,
     ) -> u32;
 }
 
@@ -53,6 +73,265 @@ fn parse_icon_location(raw: &str) -> Option<(String, i32)> {
     } else {
         Some((path, 0))
     }
+}
+
+fn parse_qualifier_number(quals: &str, key: &str) -> Option<u32> {
+    let idx = quals.find(key)?;
+    let rest = &quals[idx + key.len()..];
+    let digits: String = rest.chars().take_while(|c| c.is_ascii_digit()).collect();
+    if digits.is_empty() {
+        None
+    } else {
+        digits.parse::<u32>().ok()
+    }
+}
+
+fn score_mrt_variant(quals_lower: &str) -> i32 {
+    let mut score = 120i32;
+
+    if quals_lower.contains("contrast-black")
+        || quals_lower.contains("contrast-white")
+        || quals_lower.contains("contrast-high")
+    {
+        score -= 1000;
+    }
+
+    if quals_lower.contains("altform-unplated") {
+        score += 300;
+    } else if quals_lower.contains("altform-lightunplated") {
+        score += 180;
+    } else if quals_lower.contains("altform-colorful") {
+        score += 120;
+    }
+
+    if quals_lower.contains("theme-dark") || quals_lower.contains("theme-light") {
+        score -= 25;
+    }
+
+    if let Some(size) = parse_qualifier_number(quals_lower, "targetsize-") {
+        score += match size {
+            48 => 250,
+            32 => 240,
+            36..=44 => 230,
+            60..=64 => 210,
+            24 => 190,
+            72..=256 => 150,
+            16..=22 => 120,
+            _ => 80,
+        };
+    }
+
+    if let Some(scale) = parse_qualifier_number(quals_lower, "scale-") {
+        score += match scale {
+            200 => 180,
+            150 => 170,
+            125 => 160,
+            100 => 150,
+            400 => 140,
+            _ => 100,
+        };
+    }
+
+    score
+}
+
+fn resolve_mrt_png(base_path: &Path) -> Option<PathBuf> {
+    let mut best: Option<(i32, PathBuf)> = None;
+    if base_path.is_file() {
+        best = Some((100, base_path.to_path_buf()));
+    }
+
+    let parent = base_path.parent()?;
+    let stem = base_path.file_stem()?.to_str()?;
+    let prefix = format!("{}.", stem.to_ascii_lowercase());
+
+    if let Ok(entries) = fs::read_dir(parent) {
+        for entry in entries.flatten() {
+            let path = entry.path();
+            if !path.is_file() {
+                continue;
+            }
+            let Some(file_name) = path.file_name().and_then(|s| s.to_str()) else {
+                continue;
+            };
+            let name_lower = file_name.to_ascii_lowercase();
+            let Some(without_ext) = name_lower.strip_suffix(".png") else {
+                continue;
+            };
+            let Some(quals) = without_ext.strip_prefix(&prefix) else {
+                continue;
+            };
+            let score = score_mrt_variant(quals);
+            if best.as_ref().map_or(true, |(best_score, _)| score > *best_score) {
+                best = Some((score, path));
+            }
+        }
+    }
+
+    best.map(|(_, p)| p)
+}
+
+fn read_png_bytes(path: &Path) -> Option<Vec<u8>> {
+    let bytes = fs::read(path).ok()?;
+    if bytes.len() > PNG_MAGIC.len() && bytes[..PNG_MAGIC.len()] == PNG_MAGIC {
+        Some(bytes)
+    } else {
+        None
+    }
+}
+
+fn search_path_once(file_name: &str, default_ext: Option<&str>) -> Option<String> {
+    let wide_name = to_wide(file_name);
+    let wide_ext = default_ext.map(to_wide);
+    let ext_ptr = wide_ext
+        .as_ref()
+        .map_or(core::ptr::null(), |v| v.as_ptr());
+
+    let needed = unsafe {
+        SearchPathW(
+            core::ptr::null(),
+            wide_name.as_ptr(),
+            ext_ptr,
+            0,
+            core::ptr::null_mut(),
+            core::ptr::null_mut(),
+        )
+    };
+    if needed == 0 {
+        return None;
+    }
+
+    let mut buf = vec![0u16; needed as usize + 1];
+    let written = unsafe {
+        SearchPathW(
+            core::ptr::null(),
+            wide_name.as_ptr(),
+            ext_ptr,
+            buf.len() as u32,
+            buf.as_mut_ptr(),
+            core::ptr::null_mut(),
+        )
+    };
+    if written == 0 || (written as usize) >= buf.len() {
+        return None;
+    }
+
+    let resolved = String::from_utf16_lossy(&buf[..written as usize]);
+    if resolved.is_empty() {
+        None
+    } else {
+        Some(resolved)
+    }
+}
+
+fn search_path_win32(file_name: &str) -> Option<String> {
+    if let Some(found) = search_path_once(file_name, None) {
+        return Some(found);
+    }
+    if !file_name.contains('.') {
+        return search_path_once(file_name, Some(".exe"));
+    }
+    None
+}
+
+fn read_reg_default_string(root: HKEY, subkey: &str) -> Option<String> {
+    let wide_subkey = to_wide(subkey);
+    let mut hkey: HKEY = core::ptr::null_mut();
+    let status =
+        unsafe { RegOpenKeyExW(root, wide_subkey.as_ptr(), 0, KEY_READ, &mut hkey) };
+    if status != 0 || hkey.is_null() {
+        return None;
+    }
+
+    let mut reg_type = 0u32;
+    let mut byte_len = 0u32;
+    let q1 = unsafe {
+        RegQueryValueExW(
+            hkey,
+            core::ptr::null(),
+            core::ptr::null_mut(),
+            &mut reg_type,
+            core::ptr::null_mut(),
+            &mut byte_len,
+        )
+    };
+
+    let result = if q1 == 0 && byte_len >= 2 && (reg_type == REG_SZ || reg_type == REG_EXPAND_SZ) {
+        let mut bytes = vec![0u8; byte_len as usize];
+        let q2 = unsafe {
+            RegQueryValueExW(
+                hkey,
+                core::ptr::null(),
+                core::ptr::null_mut(),
+                &mut reg_type,
+                bytes.as_mut_ptr(),
+                &mut byte_len,
+            )
+        };
+        if q2 == 0 {
+            let mut units: Vec<u16> = bytes[..(byte_len as usize).min(bytes.len())]
+                .chunks_exact(2)
+                .map(|c| u16::from_le_bytes([c[0], c[1]]))
+                .collect();
+            while units.last() == Some(&0) {
+                units.pop();
+            }
+            let raw = String::from_utf16_lossy(&units);
+            let expanded = expand_env_vars(raw.trim().trim_matches('"'));
+            if expanded.is_empty() {
+                None
+            } else {
+                Some(expanded)
+            }
+        } else {
+            None
+        }
+    } else {
+        None
+    };
+
+    unsafe {
+        RegCloseKey(hkey);
+    }
+
+    result
+}
+
+fn lookup_app_paths(file_name: &str) -> Option<String> {
+    let mut candidates = vec![file_name.to_string()];
+    if !file_name.contains('.') {
+        candidates.push(format!("{file_name}.exe"));
+    }
+
+    for candidate in candidates {
+        let subkey = format!(
+            r"Software\Microsoft\Windows\CurrentVersion\App Paths\{candidate}"
+        );
+        for root in [HKEY_CURRENT_USER, HKEY_LOCAL_MACHINE] {
+            if let Some(path) = read_reg_default_string(root, &subkey) {
+                if Path::new(&path).exists() {
+                    return Some(path);
+                }
+            }
+        }
+    }
+
+    None
+}
+
+fn resolve_binary_path(path: &str) -> String {
+    if Path::new(path).exists() {
+        return path.to_string();
+    }
+    if !path.contains('\\') && !path.contains('/') {
+        if let Some(found) = search_path_win32(path) {
+            return found;
+        }
+        if let Some(found) = lookup_app_paths(path) {
+            return found;
+        }
+    }
+    path.to_string()
 }
 
 fn crc32(data: &[u8]) -> u32 {
@@ -117,7 +396,7 @@ fn encode_rgba_png(width: u32, height: u32, rgba: &[u8]) -> Vec<u8> {
     zlib.extend_from_slice(&adler32(&raw).to_be_bytes());
 
     let mut png = Vec::with_capacity(zlib.len() + 64);
-    png.extend_from_slice(&[137, 80, 78, 71, 13, 10, 26, 10]);
+    png.extend_from_slice(&PNG_MAGIC);
 
     let mut ihdr = [0u8; 13];
     ihdr[0..4].copy_from_slice(&width.to_be_bytes());
@@ -251,8 +530,18 @@ fn hicon_to_png(hicon: HICON) -> Option<Vec<u8>> {
 }
 
 pub fn extract_icon_png(icon_source: &str) -> Option<Vec<u8>> {
-    let (path, index) = parse_icon_location(icon_source)?;
-    let wide = to_wide(&path);
+    let (raw_path, index) = parse_icon_location(icon_source)?;
+    let path_obj = Path::new(&raw_path);
+    if matches!(
+        path_obj.extension().and_then(|s| s.to_str()),
+        Some(ext) if ext.eq_ignore_ascii_case("png")
+    ) {
+        let png_path = resolve_mrt_png(path_obj)?;
+        return read_png_bytes(&png_path);
+    }
+
+    let resolved_path = resolve_binary_path(&raw_path);
+    let wide = to_wide(&resolved_path);
 
     let mut hicon: HICON = core::ptr::null_mut();
     let mut icon_id = 0u32;
@@ -290,6 +579,44 @@ mod tests {
             .expect("expected valid PNG icon from shell32.dll");
         println!("Extracted PNG bytes: {}", png.len());
         assert!(png.len() > 100);
-        assert_eq!(&png[..8], &[137, 80, 78, 71, 13, 10, 26, 10]);
+        assert_eq!(&png[..8], &PNG_MAGIC);
+    }
+
+    #[test]
+    fn resolves_bare_exe_name_via_search_path() {
+        let png = extract_icon_png("cmd.exe").expect("expected icon for bare cmd.exe");
+        assert!(png.len() > 100);
+        assert_eq!(&png[..8], &PNG_MAGIC);
+    }
+
+    #[test]
+    fn resolves_mrt_png_variants_preferring_unplated() {
+        let dir = std::env::temp_dir().join("shelltunej_mrt_icon_test");
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).unwrap();
+
+        let make_png = |tag: u8| {
+            let mut buf = PNG_MAGIC.to_vec();
+            buf.extend_from_slice(&[tag, tag, tag, tag]);
+            buf
+        };
+
+        fs::write(dir.join("AppList.scale-100.png"), make_png(1)).unwrap();
+        fs::write(
+            dir.join("AppList.targetsize-48_altform-unplated.png"),
+            make_png(2),
+        )
+        .unwrap();
+        fs::write(
+            dir.join("AppList.targetsize-48_contrast-black.png"),
+            make_png(3),
+        )
+        .unwrap();
+
+        let base = dir.join("AppList.png");
+        let extracted = extract_icon_png(&base.to_string_lossy()).expect("expected MRT PNG");
+        assert_eq!(extracted[8], 2);
+
+        let _ = fs::remove_dir_all(&dir);
     }
 }

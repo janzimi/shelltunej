@@ -20,6 +20,7 @@ pub struct Win11MenuEntry {
     pub item_types: Vec<String>,
     pub dll_path: Option<String>,
     pub exe_path: Option<String>,
+    pub logo_path: Option<String>,
     pub is_windows_package: bool,
 }
 
@@ -43,20 +44,20 @@ struct ManifestVerb {
 struct ParsedManifest {
     display_name: Option<String>,
     executable: Option<String>,
+    square44_logo: Option<String>,
+    package_logo: Option<String>,
     verbs: Vec<ManifestVerb>,
 }
 
 pub fn lookup_win11_meta(clsid: &str) -> Option<Win11KnownMeta> {
     match clsid.to_ascii_uppercase().as_str() {
-        "{9F156763-7844-4DC4-B2B1-901F640F5155}" | "{E2BF9676-5F8F-435C-97EB-11607A5BEDF7}" => {
-            Some(Win11KnownMeta {
-                title_ru: "Открыть в Терминале",
-                title_en: "Open in Terminal",
-                desc_ru: "Запуск Windows Terminal прямо в выбранной папке.",
-                desc_en: "Opens Windows Terminal in the selected folder.",
-                risk: RiskLevel::Safe,
-            })
-        }
+        "{9F156763-7844-4DC4-B2B1-901F640F5155}" => Some(Win11KnownMeta {
+            title_ru: "Открыть в Терминале",
+            title_en: "Open in Terminal",
+            desc_ru: "Запуск Windows Terminal прямо в выбранной папке.",
+            desc_en: "Opens Windows Terminal in the selected folder.",
+            risk: RiskLevel::Safe,
+        }),
         "{CA6CC9F1-867A-481E-951E-A28C5E4F01EA}" => Some(Win11KnownMeta {
             title_ru: "Изменить в Блокноте",
             title_en: "Edit in Notepad",
@@ -354,12 +355,36 @@ fn parse_manifest(xml_raw: &str) -> ParsedManifest {
             continue;
         }
 
+        if local.eq_ignore_ascii_case("Logo") && parsed.package_logo.is_none() && !self_closing {
+            if let Some(close_rel) = xml[pos..].find('<') {
+                let text = xml[pos..pos + close_rel].trim();
+                if !text.is_empty() {
+                    parsed.package_logo = Some(text.to_string());
+                }
+            }
+            continue;
+        }
+
         if local.eq_ignore_ascii_case("Application") && parsed.executable.is_none() {
             let attrs = parse_attributes(attr_part);
             if let Some(exe) = attrs.get("executable") {
                 let trimmed = exe.trim();
                 if !trimmed.is_empty() {
                     parsed.executable = Some(trimmed.to_string());
+                }
+            }
+            continue;
+        }
+
+        if local.eq_ignore_ascii_case("VisualElements") && parsed.square44_logo.is_none() {
+            let attrs = parse_attributes(attr_part);
+            if let Some(logo) = attrs
+                .get("square44x44logo")
+                .or_else(|| attrs.get("square150x150logo"))
+            {
+                let trimmed = logo.trim();
+                if !trimmed.is_empty() {
+                    parsed.square44_logo = Some(trimmed.to_string());
                 }
             }
             continue;
@@ -398,6 +423,36 @@ fn parse_manifest(xml_raw: &str) -> ParsedManifest {
     parsed
 }
 
+fn windows_apps_dir() -> PathBuf {
+    std::env::var_os("ProgramW6432")
+        .or_else(|| std::env::var_os("ProgramFiles"))
+        .map(PathBuf::from)
+        .unwrap_or_else(|| PathBuf::from(r"C:\Program Files"))
+        .join("WindowsApps")
+}
+
+fn load_package_manifest(
+    pkg_name: &str,
+    reg_root: Option<&Path>,
+    reg_external: Option<PathBuf>,
+) -> Option<(PathBuf, String, Option<PathBuf>)> {
+    if let Some(root) = reg_root {
+        if let Ok(xml) = fs::read_to_string(root.join("AppxManifest.xml")) {
+            return Some((root.to_path_buf(), xml, reg_external));
+        }
+    }
+
+    let wa_root = windows_apps_dir().join(pkg_name);
+    if reg_root != Some(wa_root.as_path()) {
+        if let Ok(xml) = fs::read_to_string(wa_root.join("AppxManifest.xml")) {
+            let external = reg_external.or_else(|| reg_root.map(Path::to_path_buf));
+            return Some((wa_root, xml, external));
+        }
+    }
+
+    None
+}
+
 fn resolve_pkg_relative(
     raw: &str,
     external_root: Option<&Path>,
@@ -428,6 +483,85 @@ fn resolve_pkg_relative(
             .to_string_lossy()
             .into_owned(),
     )
+}
+
+fn has_mrt_variant(base_file: &Path) -> bool {
+    let Some(parent) = base_file.parent() else {
+        return false;
+    };
+    let Some(stem) = base_file.file_stem().and_then(|s| s.to_str()) else {
+        return false;
+    };
+    let Some(ext) = base_file.extension().and_then(|s| s.to_str()) else {
+        return false;
+    };
+    let prefix = format!("{}.", stem.to_ascii_lowercase());
+    let Ok(entries) = fs::read_dir(parent) else {
+        return false;
+    };
+    for entry in entries.flatten() {
+        let path = entry.path();
+        let Some(file_ext) = path.extension().and_then(|s| s.to_str()) else {
+            continue;
+        };
+        if !file_ext.eq_ignore_ascii_case(ext) {
+            continue;
+        }
+        let Some(file_name) = path.file_name().and_then(|s| s.to_str()) else {
+            continue;
+        };
+        if file_name.to_ascii_lowercase().starts_with(&prefix) {
+            return true;
+        }
+    }
+    false
+}
+
+fn resolve_pkg_asset(
+    raw: &str,
+    external_root: Option<&Path>,
+    package_root: &Path,
+) -> Option<String> {
+    let trimmed = raw.trim().trim_matches('"');
+    let stripped = trimmed
+        .strip_prefix("ms-appx:///")
+        .or_else(|| trimmed.strip_prefix("ms-appx://"))
+        .unwrap_or(trimmed);
+    let normalized = stripped.replace('/', "\\");
+    let clean = normalized.trim_start_matches('\\');
+    if clean.is_empty() {
+        return None;
+    }
+
+    let p = Path::new(clean);
+    if p.is_absolute() {
+        return Some(clean.to_string());
+    }
+
+    let pkg_candidate = package_root.join(p);
+    if pkg_candidate.exists() {
+        return Some(pkg_candidate.to_string_lossy().into_owned());
+    }
+
+    if let Some(ext) = external_root {
+        let ext_candidate = ext.join(p);
+        if ext_candidate.exists() {
+            return Some(ext_candidate.to_string_lossy().into_owned());
+        }
+    }
+
+    if has_mrt_variant(&pkg_candidate) {
+        return Some(pkg_candidate.to_string_lossy().into_owned());
+    }
+
+    if let Some(ext) = external_root {
+        let ext_candidate = ext.join(p);
+        if has_mrt_variant(&ext_candidate) {
+            return Some(ext_candidate.to_string_lossy().into_owned());
+        }
+    }
+
+    None
 }
 
 fn read_packaged_com_dll(
@@ -503,14 +637,23 @@ pub fn scan_win11_context_menus() -> Vec<Win11MenuEntry> {
         let Ok(pkg_key) = packages_key.open_subkey_with_flags(&pkg_name, KEY_READ) else {
             continue;
         };
-        let Ok(root_str) = pkg_key.get_value::<String, _>("PackageRootFolder") else {
+        let reg_root = pkg_key
+            .get_value::<String, _>("PackageRootFolder")
+            .ok()
+            .map(|s| PathBuf::from(s.trim()))
+            .filter(|p| !p.as_os_str().is_empty());
+        let reg_external = pkg_key
+            .get_value::<String, _>("ExternalLocation")
+            .ok()
+            .map(|s| PathBuf::from(s.trim()))
+            .filter(|p| !p.as_os_str().is_empty());
+
+        let Some((root_path, xml, external_root)) =
+            load_package_manifest(&pkg_name, reg_root.as_deref(), reg_external)
+        else {
             continue;
         };
-        let root_path = PathBuf::from(root_str.trim());
-        let manifest_path = root_path.join("AppxManifest.xml");
-        let Ok(xml) = fs::read_to_string(&manifest_path) else {
-            continue;
-        };
+
         if !xml.contains("FileExplorerContextMenus") {
             continue;
         }
@@ -526,16 +669,21 @@ pub fn scan_win11_context_menus() -> Vec<Win11MenuEntry> {
             parsed.display_name.as_deref(),
             &pkg_name,
         );
-        let external_root = pkg_key
-            .get_value::<String, _>("ExternalLocation")
-            .ok()
-            .map(|s| PathBuf::from(s.trim()))
-            .filter(|p| !p.as_os_str().is_empty());
 
         let exe_path = parsed
             .executable
             .as_deref()
             .and_then(|e| resolve_pkg_relative(e, external_root.as_deref(), &root_path));
+        let logo_path = parsed
+            .square44_logo
+            .as_deref()
+            .and_then(|l| resolve_pkg_asset(l, external_root.as_deref(), &root_path))
+            .or_else(|| {
+                parsed
+                    .package_logo
+                    .as_deref()
+                    .and_then(|l| resolve_pkg_asset(l, external_root.as_deref(), &root_path))
+            });
         let is_win_pkg = is_builtin_windows_package(&pkg_name);
 
         for verb in parsed.verbs {
@@ -555,6 +703,7 @@ pub fn scan_win11_context_menus() -> Vec<Win11MenuEntry> {
                         item_types: Vec::new(),
                         dll_path,
                         exe_path: exe_path.clone(),
+                        logo_path: logo_path.clone(),
                         is_windows_package: is_win_pkg,
                     },
                     BTreeSet::new(),
@@ -594,9 +743,13 @@ mod tests {
     fn parses_msix_context_menu_manifest() {
         let sample = r#"<?xml version="1.0" encoding="utf-8"?>
         <Package>
-          <Properties><DisplayName>SampleApp</DisplayName></Properties>
+          <Properties>
+            <DisplayName>SampleApp</DisplayName>
+            <Logo>Assets\StoreLogo.png</Logo>
+          </Properties>
           <Applications>
             <Application Id="App" Executable="SampleApp.exe">
+              <uap:VisualElements DisplayName="SampleApp" Square44x44Logo="Assets\AppList.png" />
               <Extensions>
                 <desktop4:Extension Category="windows.fileExplorerContextMenus">
                   <desktop4:FileExplorerContextMenus>
@@ -616,6 +769,8 @@ mod tests {
         let parsed = parse_manifest(sample);
         assert_eq!(parsed.display_name.as_deref(), Some("SampleApp"));
         assert_eq!(parsed.executable.as_deref(), Some("SampleApp.exe"));
+        assert_eq!(parsed.square44_logo.as_deref(), Some(r"Assets\AppList.png"));
+        assert_eq!(parsed.package_logo.as_deref(), Some(r"Assets\StoreLogo.png"));
         assert_eq!(parsed.verbs.len(), 2);
         assert_eq!(parsed.verbs[0].clsid, "{11112222-3333-4444-5555-666677778888}");
     }
@@ -630,6 +785,7 @@ mod tests {
             item_types: vec![".bmp".into(), ".jpg".into(), ".png".into(), ".webp".into()],
             dll_path: None,
             exe_path: None,
+            logo_path: None,
             is_windows_package: true,
         };
         assert!(entry_matches_scope(&entry, "win11_all"));
@@ -637,6 +793,11 @@ mod tests {
         assert!(!entry_matches_scope(&entry, "all_files"));
         assert_eq!(summarize_win11_scopes(&entry.item_types), vec![".bmp, .jpg (+2)"]);
         assert_eq!(lookup_win11_meta(&entry.clsid).unwrap().title_ru, "Изменить в Paint");
+        assert!(lookup_win11_meta("{E2BF9676-5F8F-435C-97EB-11607A5BEDF7}").is_none());
+        assert_eq!(
+            lookup_win11_meta("{9F156763-7844-4DC4-B2B1-901F640F5155}").unwrap().title_en,
+            "Open in Terminal"
+        );
     }
 
     #[test]
@@ -646,9 +807,10 @@ mod tests {
         for e in &entries {
             let meta = lookup_win11_meta(&e.clsid);
             println!(
-                "  {} | scopes={:?}",
+                "  {} | scopes={:?} | logo={:?}",
                 meta.map(|m| m.title_ru).unwrap_or(&e.package_display_name),
-                summarize_win11_scopes(&e.item_types)
+                summarize_win11_scopes(&e.item_types),
+                e.logo_path
             );
         }
     }

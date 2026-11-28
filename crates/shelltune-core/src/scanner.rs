@@ -5,6 +5,8 @@ use crate::win11::{
 use serde::{Deserialize, Serialize};
 use shelltune_interop::{expand_env_vars, resolve_mui_string};
 use std::collections::{BTreeSet, HashMap, HashSet};
+use std::fs;
+use std::path::{Path, PathBuf};
 use winreg::enums::{HKEY_CURRENT_USER, HKEY_LOCAL_MACHINE, KEY_READ};
 use winreg::RegKey;
 
@@ -64,10 +66,17 @@ impl ContextScope {
     pub fn registry_roots(&self) -> Vec<String> {
         match self {
             ContextScope::AllFiles => vec!["*".to_string(), "AllFilesystemObjects".to_string()],
-            ContextScope::Directory => vec!["Directory".to_string(), "Folder".to_string()],
+            ContextScope::Directory => vec![
+                "Directory".to_string(),
+                "Folder".to_string(),
+                "AllFilesystemObjects".to_string(),
+            ],
             ContextScope::DirectoryBackground => vec![r"Directory\Background".to_string()],
-            ContextScope::DesktopBackground => vec!["DesktopBackground".to_string()],
-            ContextScope::Drive => vec!["Drive".to_string()],
+            ContextScope::DesktopBackground => vec![
+                "DesktopBackground".to_string(),
+                r"Directory\Background".to_string(),
+            ],
+            ContextScope::Drive => vec!["Drive".to_string(), "AllFilesystemObjects".to_string()],
             ContextScope::Win11All => Vec::new(),
             ContextScope::Extension(ext) => resolve_extension_roots(ext),
         }
@@ -165,6 +174,15 @@ fn resolve_extension_roots(ext: &str) -> Vec<String> {
     };
 
     let hkcu = RegKey::predef(HKEY_CURRENT_USER);
+    let user_choice_latest_path = format!(
+        r"Software\Microsoft\Windows\CurrentVersion\Explorer\FileExts\{norm}\UserChoiceLatest\ProgId"
+    );
+    if let Ok(ucl) = hkcu.open_subkey_with_flags(&user_choice_latest_path, KEY_READ) {
+        if let Ok(prog_id) = ucl.get_value::<String, _>("ProgId") {
+            push_unique(prog_id);
+        }
+    }
+
     let user_choice_path = format!(
         r"Software\Microsoft\Windows\CurrentVersion\Explorer\FileExts\{norm}\UserChoice"
     );
@@ -174,13 +192,27 @@ fn resolve_extension_roots(ext: &str) -> Vec<String> {
         }
     }
 
+    let mut perceived_type: Option<String> = None;
     for hive in [RegistryHive::Hkcu, RegistryHive::Hklm] {
         let ext_path = format!(r"Software\Classes\{norm}");
         if let Ok(key) = hive.root_key().open_subkey_with_flags(&ext_path, KEY_READ) {
             if let Ok(prog_id) = key.get_value::<String, _>("") {
                 push_unique(prog_id);
             }
+            if perceived_type.is_none() {
+                if let Ok(pt) = key.get_value::<String, _>("PerceivedType") {
+                    let clean = pt.trim().to_string();
+                    if !clean.is_empty() {
+                        perceived_type = Some(clean);
+                    }
+                }
+            }
         }
+    }
+
+    push_unique(format!(r"SystemFileAssociations\{norm}"));
+    if let Some(pt) = perceived_type {
+        push_unique(format!(r"SystemFileAssociations\{pt}"));
     }
 
     roots
@@ -242,12 +274,201 @@ fn is_windows_binary(path: Option<&str>) -> bool {
         return false;
     };
     let lower = p.to_ascii_lowercase();
-    lower.contains(r"\windows\") || lower.contains("%systemroot%") || lower.contains("%windir%")
+    lower.contains(r"\windows\")
+        || lower.contains(r"\windows defender\")
+        || lower.contains("%systemroot%")
+        || lower.contains("%windir%")
 }
 
-fn lookup_clsid_metadata(clsid: &str) -> (Option<String>, Option<String>) {
+fn system_clsid_fallback_icon(clsid: &str) -> Option<&'static str> {
+    match clsid.to_ascii_uppercase().as_str() {
+        "{09799AFB-AD67-11D1-ABCD-00C04FC30936}" => Some(r"%SystemRoot%\System32\imageres.dll,-15"),
+        "{7BA4C740-9E81-11CF-99D3-00AA004AE837}" => Some(r"%SystemRoot%\System32\imageres.dll,-185"),
+        "{596AB062-B4D2-4215-9F74-E9109B0A8153}" => Some(r"%SystemRoot%\System32\shell32.dll,-238"),
+        "{F81E9010-6EA4-11CE-A7FF-00AA003CA9F6}"
+        | "{E2BF9676-5F8F-435C-97EB-11607A5BEDF7}" => Some(r"%SystemRoot%\System32\shell32.dll,-275"),
+        "{90AA3A4E-1CBA-4233-B8BB-535773D48449}"
+        | "{A2A9545D-A0C2-42B4-9708-A0B2BADD77C8}" => Some(r"%SystemRoot%\System32\shell32.dll,-44"),
+        "{474C98EE-CF3D-41F5-80E3-4AAB0AB04301}" => Some(r"%SystemRoot%\System32\shell32.dll,-238"),
+        "{09A47860-11B0-4DA5-AFA5-26D86198A780}" => Some(r"%SystemRoot%\System32\imageres.dll,-102"),
+        "{59099400-57FF-11CE-BD94-0020AF85B590}" => Some(r"%SystemRoot%\System32\imageres.dll,-32"),
+        "{A470F8CF-A1E8-4F65-8335-227475AA5C46}" => Some(r"%SystemRoot%\System32\shell32.dll,-48"),
+        _ => None,
+    }
+}
+
+fn system_verb_fallback_icon(verb_lower: &str) -> Option<&'static str> {
+    match verb_lower {
+        "print" | "windows.print" => Some(r"%SystemRoot%\System32\imageres.dll,-51"),
+        "find" => Some(r"%SystemRoot%\System32\imageres.dll,-177"),
+        "properties" => Some(r"%SystemRoot%\System32\imageres.dll,-114"),
+        "windows.modernshare" => Some(r"%SystemRoot%\System32\shell32.dll,-275"),
+        "setdesktopwallpaper" | "windows.rotate90" | "windows.rotate270" => {
+            Some(r"%SystemRoot%\System32\imageres.dll,-72")
+        }
+        "pintohome" | "pintostartscreen" => Some(r"%SystemRoot%\System32\shell32.dll,-51380"),
+        "copyaspath" => Some(r"%SystemRoot%\System32\imageres.dll,-5302"),
+        "format" | "eject" | "mount" => Some(r"%SystemRoot%\System32\imageres.dll,-32"),
+        "playto" => Some(r"%SystemRoot%\System32\imageres.dll,-108"),
+        _ => None,
+    }
+}
+
+fn normalize_alnum(s: &str) -> String {
+    s.chars()
+        .filter(|c| c.is_ascii_alphanumeric())
+        .map(|c| c.to_ascii_lowercase())
+        .collect()
+}
+
+fn is_generic_parent_dir(dir: &Path) -> bool {
+    if dir.parent().is_none() {
+        return true;
+    }
+    let Some(name) = dir.file_name().and_then(|s| s.to_str()) else {
+        return true;
+    };
+    matches!(
+        name.to_ascii_lowercase().as_str(),
+        "program files"
+            | "program files (x86)"
+            | "common files"
+            | "windows"
+            | "system32"
+            | "syswow64"
+            | "appdata"
+            | "local"
+            | "roaming"
+            | "programdata"
+            | "users"
+    )
+}
+
+fn is_excluded_sibling_exe(stem_lower: &str) -> bool {
+    const EXCLUDED: &[&str] = &[
+        "unins",
+        "uninstall",
+        "update",
+        "crash",
+        "elevat",
+        "setup",
+        "redist",
+        "helper",
+        "daemon",
+        "service",
+        "report",
+        "bug",
+    ];
+    EXCLUDED.iter().any(|p| stem_lower.contains(p))
+}
+
+fn pick_exe_in_dir(dir: &Path, dll_norm: &str) -> Option<String> {
+    let entries = fs::read_dir(dir).ok()?;
+    let dir_norm = dir
+        .file_name()
+        .and_then(|s| s.to_str())
+        .map(normalize_alnum)
+        .unwrap_or_default();
+
+    let mut best: Option<(i32, u64, PathBuf)> = None;
+
+    for entry in entries.flatten() {
+        let path = entry.path();
+        let Some(ext) = path.extension().and_then(|s| s.to_str()) else {
+            continue;
+        };
+        if !ext.eq_ignore_ascii_case("exe") {
+            continue;
+        }
+        let Some(stem) = path.file_stem().and_then(|s| s.to_str()) else {
+            continue;
+        };
+        let stem_lower = stem.to_ascii_lowercase();
+        if is_excluded_sibling_exe(&stem_lower) {
+            continue;
+        }
+
+        let exe_norm = normalize_alnum(stem);
+        let mut score = 0i32;
+
+        if !dir_norm.is_empty() {
+            if exe_norm == dir_norm {
+                score += 1000;
+            } else if exe_norm.starts_with(&dir_norm)
+                || (exe_norm.len() >= 3 && dir_norm.starts_with(&exe_norm))
+            {
+                score += 400;
+            }
+        }
+
+        if dll_norm.len() >= 2 && exe_norm.starts_with(&dll_norm[..2]) {
+            score += 250;
+        }
+
+        if stem_lower.ends_with("fm")
+            || stem_lower.ends_with("gui")
+            || stem_lower.ends_with("ui")
+        {
+            score += 150;
+        }
+
+        if stem_lower.ends_with("cli")
+            || stem_lower.ends_with("cmd")
+            || stem_lower.ends_with("console")
+        {
+            score -= 200;
+        }
+
+        let size = entry.metadata().map(|m| m.len()).unwrap_or(0);
+        let replace = match &best {
+            None => true,
+            Some((best_score, best_size, _)) => {
+                score > *best_score || (score == *best_score && size > *best_size)
+            }
+        };
+        if replace {
+            best = Some((score, size, path));
+        }
+    }
+
+    best.map(|(_, _, p)| p.to_string_lossy().into_owned())
+}
+
+fn find_sibling_exe(dll_path: &str) -> Option<String> {
+    if is_windows_binary(Some(dll_path)) {
+        return None;
+    }
+    let path = Path::new(dll_path);
+    let dir = path.parent()?;
+    if is_generic_parent_dir(dir) {
+        return None;
+    }
+
+    let dll_norm = path
+        .file_stem()
+        .and_then(|s| s.to_str())
+        .map(normalize_alnum)
+        .unwrap_or_default();
+
+    if let Some(found) = pick_exe_in_dir(dir, &dll_norm) {
+        return Some(found);
+    }
+
+    if let Some(parent) = dir.parent() {
+        if !is_generic_parent_dir(parent) {
+            if let Some(found) = pick_exe_in_dir(parent, &dll_norm) {
+                return Some(found);
+            }
+        }
+    }
+
+    None
+}
+
+fn lookup_clsid_metadata(clsid: &str) -> (Option<String>, Option<String>, Option<String>) {
     let mut friendly: Option<String> = None;
     let mut dll: Option<String> = None;
+    let mut default_icon: Option<String> = None;
 
     for hive in [RegistryHive::Hkcu, RegistryHive::Hklm] {
         let path = format!(r"Software\Classes\CLSID\{clsid}");
@@ -270,10 +491,40 @@ fn lookup_clsid_metadata(clsid: &str) -> (Option<String>, Option<String>) {
                     }
                 }
             }
+            if default_icon.is_none() {
+                if let Ok(icon_key) = key.open_subkey_with_flags("DefaultIcon", KEY_READ) {
+                    if let Ok(raw_icon) = icon_key.get_value::<String, _>("") {
+                        let expanded = expand_env_vars(raw_icon.trim());
+                        if !expanded.is_empty() {
+                            default_icon = Some(expanded);
+                        }
+                    }
+                }
+            }
         }
     }
 
-    (friendly, dll)
+    (friendly, dll, default_icon)
+}
+
+fn resolve_shellex_icon(
+    clsid: &str,
+    default_icon: Option<String>,
+    dll_path: Option<&str>,
+) -> Option<String> {
+    if let Some(icon) = default_icon {
+        return Some(icon);
+    }
+    if let Some(sys_icon) = system_clsid_fallback_icon(clsid) {
+        return Some(expand_env_vars(sys_icon));
+    }
+    if let Some(dll) = dll_path {
+        if let Some(exe) = find_sibling_exe(dll) {
+            return Some(exe);
+        }
+        return Some(dll.to_string());
+    }
+    None
 }
 
 fn collect_clsid_scope_map() -> HashMap<String, BTreeSet<String>> {
@@ -283,7 +534,10 @@ fn collect_clsid_scope_map() -> HashMap<String, BTreeSet<String>> {
         for root in scope.registry_roots() {
             for hive in [RegistryHive::Hkcu, RegistryHive::Hklm] {
                 let handlers_path = format!(r"Software\Classes\{root}\shellex\ContextMenuHandlers");
-                let Ok(handlers_key) = hive.root_key().open_subkey_with_flags(&handlers_path, KEY_READ) else {
+                let Ok(handlers_key) = hive
+                    .root_key()
+                    .open_subkey_with_flags(&handlers_path, KEY_READ)
+                else {
                     continue;
                 };
                 for name in handlers_key.enum_keys().flatten() {
@@ -306,11 +560,7 @@ fn collect_clsid_scope_map() -> HashMap<String, BTreeSet<String>> {
     map
 }
 
-fn scan_shell_verbs(
-    hive: RegistryHive,
-    scope_root: &str,
-    items: &mut Vec<ContextMenuItem>,
-) {
+fn scan_shell_verbs(hive: RegistryHive, scope_root: &str, items: &mut Vec<ContextMenuItem>) {
     let shell_path = format!(r"Software\Classes\{scope_root}\shell");
     let Ok(shell_key) = hive.root_key().open_subkey_with_flags(&shell_path, KEY_READ) else {
         return;
@@ -327,25 +577,51 @@ fn scan_shell_verbs(
             continue;
         };
 
-        let command_raw = verb_key
-            .open_subkey_with_flags("command", KEY_READ)
-            .ok()
-            .and_then(|c| c.get_value::<String, _>("").ok())
-            .map(|s| expand_env_vars(&s));
+        let command_key = verb_key.open_subkey_with_flags("command", KEY_READ).ok();
 
-        let has_delegate = verb_key
-            .open_subkey_with_flags("command", KEY_READ)
+        let command_raw = command_key
+            .as_ref()
+            .and_then(|c| c.get_value::<String, _>("").ok())
+            .map(|s| expand_env_vars(&s))
+            .filter(|s| !s.trim().is_empty());
+
+        let explorer_cmd_raw = verb_key
+            .get_value::<String, _>("ExplorerCommandHandler")
             .ok()
-            .and_then(|c| c.get_value::<String, _>("DelegateExecute").ok())
-            .is_some();
+            .map(|s| s.trim().to_string())
+            .filter(|s| !s.is_empty());
+
+        let delegate_raw = verb_key
+            .get_value::<String, _>("DelegateExecute")
+            .ok()
+            .or_else(|| {
+                command_key
+                    .as_ref()
+                    .and_then(|c| c.get_value::<String, _>("DelegateExecute").ok())
+            })
+            .map(|s| s.trim().to_string())
+            .filter(|s| !s.is_empty());
+
+        let has_handler = explorer_cmd_raw.is_some() || delegate_raw.is_some();
 
         let has_submenu = verb_key.get_raw_value("SubCommands").is_ok()
             || verb_key.get_raw_value("ExtendedSubCommandsKey").is_ok()
             || verb_key.open_subkey_with_flags("shell", KEY_READ).is_ok();
 
-        if command_raw.is_none() && !has_delegate && !has_submenu {
+        if command_raw.is_none() && !has_handler && !has_submenu {
             continue;
         }
+
+        let handler_clsid = explorer_cmd_raw
+            .as_deref()
+            .or(delegate_raw.as_deref())
+            .filter(|s| is_clsid(s))
+            .map(|s| s.to_ascii_uppercase());
+
+        let (_, handler_dll, handler_icon) = match handler_clsid.as_deref() {
+            Some(cid) => lookup_clsid_metadata(cid),
+            None => (None, None, None),
+        };
 
         let raw_title = verb_key
             .get_value::<String, _>("MUIVerb")
@@ -368,12 +644,20 @@ fn scan_shell_verbs(
             }
         };
 
+        let verb_lower = verb_name.to_ascii_lowercase();
         let icon_source = verb_key
             .get_value::<String, _>("Icon")
             .ok()
             .filter(|s| !s.trim().is_empty())
             .map(|s| expand_env_vars(s.trim()))
-            .or_else(|| command_raw.as_deref().and_then(extract_exe_from_command));
+            .or_else(|| command_raw.as_deref().and_then(extract_exe_from_command))
+            .or(handler_icon)
+            .or_else(|| system_verb_fallback_icon(&verb_lower).map(expand_env_vars))
+            .or_else(|| {
+                handler_clsid
+                    .as_deref()
+                    .and_then(|cid| resolve_shellex_icon(cid, None, handler_dll.as_deref()))
+            });
 
         let has_prog_only = verb_key.get_raw_value("ProgrammaticAccessOnly").is_ok();
         let has_legacy_disable = verb_key.get_raw_value("LegacyDisable").is_ok();
@@ -387,19 +671,25 @@ fn scan_shell_verbs(
             (true, DisableReason::None)
         };
 
-        let verb_lower = verb_name.to_ascii_lowercase();
         let is_default_verb = default_verb.as_deref() == Some(verb_lower.as_str())
             || matches!(verb_lower.as_str(), "open" | "explore");
 
-        let (risk, desc_ru, desc_en) = if let Some(known) = lookup_verb(&verb_lower) {
-            (known.risk, known.desc_ru.clone(), known.desc_en.clone())
+        let known = lookup_verb(&verb_lower);
+        let title_ru = known.and_then(|k| k.title_ru.clone());
+        let title_en = known.and_then(|k| k.title_en.clone());
+
+        let (risk, desc_ru, desc_en) = if let Some(k) = known {
+            (k.risk, k.desc_ru.clone(), k.desc_en.clone())
         } else if is_default_verb {
             (
                 RiskLevel::Critical,
                 "Действие по умолчанию для этого типа объектов. Отключение может сломать двойной клик.".to_string(),
                 "Default action for this object type. Disabling may break double-click.".to_string(),
             )
-        } else if is_windows_binary(command_raw.as_deref()) || is_windows_binary(icon_source.as_deref()) {
+        } else if is_windows_binary(command_raw.as_deref())
+            || is_windows_binary(icon_source.as_deref())
+            || is_windows_binary(handler_dll.as_deref())
+        {
             (
                 RiskLevel::Caution,
                 "Встроенная команда Windows. Отключение скроет пункт из меню, не удаляя его.".to_string(),
@@ -422,8 +712,8 @@ fn scan_shell_verbs(
             key_name: verb_name,
             registry_path,
             title,
-            title_ru: None,
-            title_en: None,
+            title_ru,
+            title_en,
             description_ru: desc_ru,
             description_en: desc_en,
             risk,
@@ -435,8 +725,8 @@ fn scan_shell_verbs(
             requires_elevation: hive == RegistryHive::Hklm,
             command: command_raw,
             icon_source,
-            clsid: None,
-            dll_path: None,
+            clsid: handler_clsid,
+            dll_path: handler_dll,
             shared_scopes: Vec::new(),
         });
     }
@@ -448,10 +738,14 @@ fn scan_shellex_handlers(
     blocked_hkcu: &HashSet<String>,
     blocked_hklm: &HashSet<String>,
     clsid_scopes: &HashMap<String, BTreeSet<String>>,
+    seen_clsids: &mut HashSet<String>,
     items: &mut Vec<ContextMenuItem>,
 ) {
     let handlers_path = format!(r"Software\Classes\{scope_root}\shellex\ContextMenuHandlers");
-    let Ok(handlers_key) = hive.root_key().open_subkey_with_flags(&handlers_path, KEY_READ) else {
+    let Ok(handlers_key) = hive
+        .root_key()
+        .open_subkey_with_flags(&handlers_path, KEY_READ)
+    else {
         return;
     };
 
@@ -469,7 +763,11 @@ fn scan_shellex_handlers(
             }
         };
 
-        let (friendly_name, dll_path) = lookup_clsid_metadata(&clsid);
+        if !seen_clsids.insert(clsid.clone()) {
+            continue;
+        }
+
+        let (friendly_name, dll_path, default_icon) = lookup_clsid_metadata(&clsid);
         let known = lookup_clsid(&clsid);
 
         let title_ru = known.and_then(|k| k.title_ru.clone());
@@ -508,6 +806,7 @@ fn scan_shellex_handlers(
             .map(|set| set.iter().cloned().collect())
             .unwrap_or_default();
 
+        let icon_source = resolve_shellex_icon(&clsid, default_icon, dll_path.as_deref());
         let requires_elevation = disable_reason == DisableReason::BlockedHklm;
         let registry_path = format!(r"{}\{handler_name}", handlers_path);
 
@@ -531,7 +830,7 @@ fn scan_shellex_handlers(
             has_submenu: false,
             requires_elevation,
             command: None,
-            icon_source: dll_path.clone(),
+            icon_source,
             clsid: Some(clsid),
             dll_path,
             shared_scopes,
@@ -581,7 +880,11 @@ fn scan_win11_items(
             )
         };
 
-        let icon_source = entry.exe_path.clone().or_else(|| entry.dll_path.clone());
+        let icon_source = entry
+            .logo_path
+            .clone()
+            .or_else(|| entry.exe_path.clone())
+            .or_else(|| entry.dll_path.clone());
         let shared_scopes = summarize_win11_scopes(&entry.item_types);
         let registry_path = format!(
             r"Software\Classes\PackagedCom\Package\{}\Class\{}",
@@ -624,6 +927,7 @@ pub fn scan_context_menu(scope: &ContextScope) -> Vec<ContextMenuItem> {
     let roots = scope.registry_roots();
     if !roots.is_empty() {
         let clsid_scopes = collect_clsid_scope_map();
+        let mut seen_shellex_clsids = HashSet::new();
         for root in roots {
             for hive in [RegistryHive::Hkcu, RegistryHive::Hklm] {
                 scan_shell_verbs(hive, &root, &mut items);
@@ -633,6 +937,7 @@ pub fn scan_context_menu(scope: &ContextScope) -> Vec<ContextMenuItem> {
                     &blocked_hkcu,
                     &blocked_hklm,
                     &clsid_scopes,
+                    &mut seen_shellex_clsids,
                     &mut items,
                 );
             }
@@ -666,14 +971,48 @@ mod tests {
     }
 
     #[test]
+    fn includes_inherited_registry_roots() {
+        assert!(ContextScope::Directory
+            .registry_roots()
+            .iter()
+            .any(|r| r == "AllFilesystemObjects"));
+        assert!(ContextScope::Drive
+            .registry_roots()
+            .iter()
+            .any(|r| r == "AllFilesystemObjects"));
+        assert!(ContextScope::DesktopBackground
+            .registry_roots()
+            .iter()
+            .any(|r| r == r"Directory\Background"));
+    }
+
+    #[test]
+    fn picks_gui_sibling_exe_for_com_dll() {
+        let base = std::env::temp_dir().join("shelltunej_sibling_exe_test");
+        let _ = fs::remove_dir_all(&base);
+        let app_dir = base.join("7-Zip");
+        fs::create_dir_all(&app_dir).unwrap();
+        let dll = app_dir.join("7-zip.dll");
+        fs::write(&dll, b"dll").unwrap();
+        fs::write(app_dir.join("7z.exe"), vec![0u8; 100]).unwrap();
+        fs::write(app_dir.join("7zFM.exe"), vec![0u8; 200]).unwrap();
+        fs::write(app_dir.join("Uninstall.exe"), vec![0u8; 500]).unwrap();
+
+        let found = find_sibling_exe(&dll.to_string_lossy()).expect("expected sibling exe");
+        assert!(found.ends_with("7zFM.exe"), "got {found}");
+
+        let _ = fs::remove_dir_all(&base);
+    }
+
+    #[test]
     fn scans_real_all_files_and_directory_bg() {
         let files = scan_context_menu(&ContextScope::AllFiles);
         let bg = scan_context_menu(&ContextScope::DirectoryBackground);
         println!("AllFiles count: {}", files.len());
         for item in files.iter().take(12) {
             println!(
-                "  [{:?} | {:?} | {:?}] {} (enabled={}, clsid={:?}, scopes={:?})",
-                item.risk, item.kind, item.hive, item.title, item.enabled, item.clsid, item.shared_scopes
+                "  [{:?} | {:?} | {:?}] {} (enabled={}, icon={:?})",
+                item.risk, item.kind, item.hive, item.title, item.enabled, item.icon_source
             );
         }
         println!("DirectoryBackground count: {}", bg.len());
@@ -687,10 +1026,21 @@ mod tests {
     }
 
     #[test]
-    fn resolves_txt_extension_roots() {
-        let roots = ContextScope::Extension("txt".to_string()).registry_roots();
-        println!(".txt roots: {:?}", roots);
-        assert!(roots.iter().any(|r| r == ".txt"));
+    fn resolves_extension_roots_with_sfa() {
+        let roots = ContextScope::Extension("jpg".to_string()).registry_roots();
+        println!(".jpg roots: {:?}", roots);
+        assert!(roots.iter().any(|r| r == ".jpg"));
+        assert!(roots
+            .iter()
+            .any(|r| r.eq_ignore_ascii_case(r"SystemFileAssociations\.jpg")));
+        let items = scan_context_menu(&ContextScope::Extension("jpg".to_string()));
+        println!(".jpg items count: {}", items.len());
+        for item in items.iter().take(15) {
+            println!(
+                "  [{:?} | {}] {} -> icon={:?}",
+                item.kind, item.scope_root, item.title, item.icon_source
+            );
+        }
     }
 
     #[test]
@@ -700,12 +1050,11 @@ mod tests {
         println!("Win11All count: {}", items.len());
         for item in &items {
             println!(
-                "  [{:?}] {} | enabled={} | clsid={:?} | scopes={:?}",
+                "  [{:?}] {} | enabled={} | icon={:?}",
                 item.kind,
                 item.title_ru.as_deref().unwrap_or(&item.title),
                 item.enabled,
-                item.clsid,
-                item.shared_scopes
+                item.icon_source
             );
         }
         assert!(items.iter().all(|i| i.kind == ItemKind::Win11Command));
