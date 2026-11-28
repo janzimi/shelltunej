@@ -4,6 +4,7 @@ pub mod known;
 pub mod navigation;
 pub mod qa_cache;
 pub mod scanner;
+pub mod win11;
 
 pub use apply::{
     apply_plan, build_rollback_plan, build_toggle_mutations, list_backups, plan_requires_elevation,
@@ -21,3 +22,4 @@ pub use qa_cache::{reset_quick_access_cache, QuickAccessResetReport};
 pub use scanner::{
     scan_context_menu, ContextMenuItem, ContextScope, DisableReason, ItemKind, RegistryHive,
 };
+pub use win11::{scan_win11_context_menus, Win11MenuEntry};

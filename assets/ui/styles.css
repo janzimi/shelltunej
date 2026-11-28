@@ -979,3 +979,18 @@ html, body {
   background: var(--bg);
   border: 1px solid var(--hairline);
 }
+
+/* === WIN11_UI_STYLES === */
+.badge-win11 {
+  background: var(--accent-soft);
+  color: var(--accent);
+}
+
+.mock-sublabel {
+  padding: 2px 8px 3px;
+  font-size: 10px;
+  font-weight: 600;
+  text-transform: uppercase;
+  letter-spacing: 0.05em;
+  color: var(--text-3);
+}

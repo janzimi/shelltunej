@@ -354,7 +354,7 @@ pub fn build_toggle_mutations(item: &ContextMenuItem, enable: bool) -> (Vec<RegM
             }
             (muts, false)
         }
-        ItemKind::ShellExHandler => {
+        ItemKind::ShellExHandler | ItemKind::Win11Command => {
             let Some(clsid) = item.clsid.as_ref() else {
                 return (Vec::new(), false);
             };

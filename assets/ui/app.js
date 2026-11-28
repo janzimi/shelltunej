@@ -23,10 +23,12 @@ const I18N = {
     scopeDirBg: "Фон папки",
     scopeDrive: "Диски",
     scopeDesktop: "Раб. стол",
+    scopeWin11: "Win 11",
     searchPlaceholder: "Поиск по названию, пути или CLSID...",
     refresh: "Обновить список",
     groupShell: "Классические команды (Shell)",
     groupShellEx: "Расширения оболочки (ShellEx / COM)",
+    groupWin11: "Современное меню Windows 11 (MSIX)",
     riskSafe: "Безопасно",
     riskCaution: "Осторожно",
     riskCritical: "Критично",
@@ -49,6 +51,7 @@ const I18N = {
     previewNote: "Наведите на пункт слева, чтобы увидеть его место в меню.",
     navPreviewNote: "Симуляция левой панели Проводника. Наведите на узел слева для подсветки.",
     mockMoreOptions: "Показать дополнительные параметры",
+    mockClassicSection: "Классическое меню",
     mockProperties: "Свойства",
     mockRefresh: "Обновить",
     mockPinnedSample: "Закреплённые папки",
@@ -157,10 +160,12 @@ const I18N = {
     scopeDirBg: "Folder BG",
     scopeDrive: "Drives",
     scopeDesktop: "Desktop",
+    scopeWin11: "Win 11",
     searchPlaceholder: "Search by title, path, or CLSID...",
     refresh: "Refresh list",
     groupShell: "Static Commands (Shell)",
     groupShellEx: "Shell Extensions (ShellEx / COM)",
+    groupWin11: "Windows 11 Modern Menu (MSIX)",
     riskSafe: "Safe",
     riskCaution: "Caution",
     riskCritical: "Critical",
@@ -183,6 +188,7 @@ const I18N = {
     previewNote: "Hover an item on the left to highlight its position in the menu.",
     navPreviewNote: "Explorer sidebar simulation. Hover a node on the left to highlight it.",
     mockMoreOptions: "Show more options",
+    mockClassicSection: "Classic menu",
     mockProperties: "Properties",
     mockRefresh: "Refresh",
     mockPinnedSample: "Pinned folders",
@@ -278,6 +284,7 @@ const I18N = {
 
 const SVG_FALLBACK_SHELL = '<svg viewBox="0 0 24 24"><polyline points="4 17 10 11 4 5"/><line x1="12" y1="19" x2="20" y2="19"/></svg>';
 const SVG_FALLBACK_COM = '<svg viewBox="0 0 24 24"><path d="M12 2L2 7l10 5 10-5-10-5z"/><path d="M2 17l10 5 10-5"/><path d="M2 12l10 5 10-5"/></svg>';
+const SVG_FALLBACK_WIN11 = '<svg viewBox="0 0 24 24"><rect x="3" y="3" width="8" height="8" rx="1.5"/><rect x="13" y="3" width="8" height="8" rx="1.5"/><rect x="3" y="13" width="8" height="8" rx="1.5"/><rect x="13" y="13" width="8" height="8" rx="1.5"/></svg>';
 const SVG_CHEVRON = '<svg class="mock-chevron" viewBox="0 0 24 24"><polyline points="9 18 15 12 9 6"/></svg>';
 const SVG_SHIELD = '<svg viewBox="0 0 24 24"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/></svg>';
 const SVG_REFRESH = '<svg viewBox="0 0 24 24"><polyline points="23 4 23 10 17 10"/><path d="M20.49 15a9 9 0 1 1-2.12-9.36L23 10"/></svg>';
@@ -321,6 +328,7 @@ const toastIconEl = document.getElementById("toast-icon");
 const toastTextEl = document.getElementById("toast-text");
 
 const scopeButtons = [...document.querySelectorAll("#scope-bar .scope-chip")];
+const scopeWin11Btn = document.getElementById("scope-win11");
 const extBox = document.getElementById("ext-box");
 const extInput = document.getElementById("ext-input");
 const extGo = document.getElementById("ext-go");
@@ -467,7 +475,7 @@ function effectiveEnabled(item) {
 }
 
 function iconMarkup(item) {
-  const fallback = item.kind === "shell_ex_handler" ? SVG_FALLBACK_COM : SVG_FALLBACK_SHELL;
+  const fallback = item.kind === "win11_command" ? SVG_FALLBACK_WIN11 : item.kind === "shell_ex_handler" ? SVG_FALLBACK_COM : SVG_FALLBACK_SHELL;
   if (!item.icon_url) return fallback;
   return `<img src="${escapeHtml(item.icon_url)}" loading="lazy" alt="" onerror="this.style.display='none';this.nextElementSibling.style.display='block';" /><span style="display:none">${fallback}</span>`;
 }
@@ -600,31 +608,42 @@ function renderPreview() {
     `);
   }
 
+  const pushMenuItem = (item) => {
+    const title = itemTitle(item);
+    const chevron = item.has_submenu || item.kind === "shell_ex_handler" ? SVG_CHEVRON : "";
+    parts.push(`
+      <div class="mock-item interactive" data-id="${escapeHtml(item.id)}">
+        <span class="mock-item-icon">${iconMarkup(item)}</span>
+        <span class="mock-item-label">${escapeHtml(title)}</span>
+        ${chevron}
+      </div>
+    `);
+  };
+
   if (visibleItems.length === 0) {
     parts.push(`<div class="mock-item muted"><span class="mock-item-label">${escapeHtml(t.previewEmpty)}</span></div>`);
-  } else {
-    visibleItems.forEach((item) => {
-      const title = itemTitle(item);
-      const chevron = item.has_submenu || item.kind === "shell_ex_handler" ? SVG_CHEVRON : "";
-      parts.push(`
-        <div class="mock-item interactive" data-id="${escapeHtml(item.id)}">
-          <span class="mock-item-icon">${iconMarkup(item)}</span>
-          <span class="mock-item-label">${escapeHtml(title)}</span>
-          ${chevron}
-        </div>
-      `);
-    });
-  }
+  } else if (win11) {
+    const modernItems = visibleItems.filter((i) => i.kind === "win11_command");
+    const classicItems = visibleItems.filter((i) => i.kind !== "win11_command");
 
-  parts.push('<div class="mock-sep"></div>');
-  if (win11) {
+    modernItems.forEach(pushMenuItem);
+    if (modernItems.length > 0) parts.push('<div class="mock-sep"></div>');
+
     parts.push(`
       <div class="mock-item muted">
         <span class="mock-item-icon"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="1"/><circle cx="19" cy="12" r="1"/><circle cx="5" cy="12" r="1"/></svg></span>
         <span class="mock-item-label">${escapeHtml(t.mockMoreOptions)}</span>
       </div>
     `);
+
+    if (classicItems.length > 0) {
+      parts.push('<div class="mock-sep"></div>');
+      parts.push(`<div class="mock-sublabel">${escapeHtml(t.mockClassicSection)}</div>`);
+      classicItems.forEach(pushMenuItem);
+    }
   } else {
+    visibleItems.forEach(pushMenuItem);
+    parts.push('<div class="mock-sep"></div>');
     const tail = isObjectScope ? t.mockProperties : t.mockRefresh;
     parts.push(`
       <div class="mock-item muted">
@@ -684,7 +703,7 @@ function renderItemBlock(item) {
           <div class="item-top">
             <span class="item-title" title="${escapeHtml(title)}">${escapeHtml(title)}</span>
             <span class="badge ${riskClass}">${escapeHtml(riskLabel)}</span>
-            <span class="badge badge-meta">${hiveLabel}</span>
+            ${item.kind === "win11_command" ? '<span class="badge badge-win11">Win 11</span>' : ""}
             ${item.is_extended ? '<span class="badge badge-meta">Shift</span>' : ""}
             ${item.has_submenu ? `<span class="badge badge-meta">${escapeHtml(t.submenuTag)}</span>` : ""}
             ${isPending ? `<span class="badge badge-pending">${escapeHtml(t.pendingTag)}</span>` : ""}
@@ -747,9 +766,22 @@ function renderContextList() {
     return;
   }
 
+  const win11Items = filtered.filter((i) => i.kind === "win11_command");
   const shellItems = filtered.filter((i) => i.kind === "shell_verb");
   const comItems = filtered.filter((i) => i.kind === "shell_ex_handler");
   const groups = [];
+
+  if (win11Items.length > 0) {
+    groups.push(`
+      <div>
+        <div class="group-head">
+          <h2 class="group-title">${escapeHtml(t.groupWin11)}</h2>
+          <span class="group-count">${win11Items.length}</span>
+        </div>
+        <div class="card">${win11Items.map(renderItemBlock).join("")}</div>
+      </div>
+    `);
+  }
 
   if (shellItems.length > 0) {
     groups.push(`
@@ -1354,6 +1386,7 @@ function applyUI() {
     ? `Win 11 · ${STATE.os_build}`
     : `Win 10 · ${STATE.os_build}`;
   adminPill.hidden = !STATE.is_elevated;
+  if (scopeWin11Btn) scopeWin11Btn.hidden = !STATE.is_win11;
 
   hintBanner.hidden = config.hint_dismissed;
 

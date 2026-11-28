@@ -1,4 +1,7 @@
 use crate::known::{lookup_clsid, lookup_verb, RiskLevel};
+use crate::win11::{
+    entry_matches_scope, lookup_win11_meta, scan_win11_context_menus, summarize_win11_scopes,
+};
 use serde::{Deserialize, Serialize};
 use shelltune_interop::{expand_env_vars, resolve_mui_string};
 use std::collections::{BTreeSet, HashMap, HashSet};
@@ -16,6 +19,7 @@ pub enum ContextScope {
     DirectoryBackground,
     DesktopBackground,
     Drive,
+    Win11All,
     Extension(String),
 }
 
@@ -37,6 +41,7 @@ impl ContextScope {
             "directory_background" => ContextScope::DirectoryBackground,
             "desktop_background" => ContextScope::DesktopBackground,
             "drive" => ContextScope::Drive,
+            "win11_all" => ContextScope::Win11All,
             other => {
                 let ext = other.strip_prefix("ext:").unwrap_or(other);
                 ContextScope::Extension(ext.to_string())
@@ -51,6 +56,7 @@ impl ContextScope {
             ContextScope::DirectoryBackground => "directory_background".to_string(),
             ContextScope::DesktopBackground => "desktop_background".to_string(),
             ContextScope::Drive => "drive".to_string(),
+            ContextScope::Win11All => "win11_all".to_string(),
             ContextScope::Extension(ext) => format!("ext:{}", normalize_extension(ext)),
         }
     }
@@ -58,12 +64,11 @@ impl ContextScope {
     pub fn registry_roots(&self) -> Vec<String> {
         match self {
             ContextScope::AllFiles => vec!["*".to_string(), "AllFilesystemObjects".to_string()],
-            ContextScope::Directory => {
-                vec!["Directory".to_string(), "Folder".to_string()]
-            }
+            ContextScope::Directory => vec!["Directory".to_string(), "Folder".to_string()],
             ContextScope::DirectoryBackground => vec![r"Directory\Background".to_string()],
             ContextScope::DesktopBackground => vec!["DesktopBackground".to_string()],
             ContextScope::Drive => vec!["Drive".to_string()],
+            ContextScope::Win11All => Vec::new(),
             ContextScope::Extension(ext) => resolve_extension_roots(ext),
         }
     }
@@ -97,6 +102,7 @@ impl RegistryHive {
 pub enum ItemKind {
     ShellVerb,
     ShellExHandler,
+    Win11Command,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -533,25 +539,107 @@ fn scan_shellex_handlers(
     }
 }
 
+fn scan_win11_items(
+    scope_id: &str,
+    blocked_hkcu: &HashSet<String>,
+    blocked_hklm: &HashSet<String>,
+    items: &mut Vec<ContextMenuItem>,
+) {
+    for entry in scan_win11_context_menus() {
+        if !entry_matches_scope(&entry, scope_id) {
+            continue;
+        }
+
+        let (enabled, disable_reason) = if blocked_hkcu.contains(&entry.clsid) {
+            (false, DisableReason::BlockedHkcu)
+        } else if blocked_hklm.contains(&entry.clsid) {
+            (false, DisableReason::BlockedHklm)
+        } else {
+            (true, DisableReason::None)
+        };
+
+        let meta = lookup_win11_meta(&entry.clsid);
+        let title_ru = meta.map(|m| m.title_ru.to_string());
+        let title_en = meta.map(|m| m.title_en.to_string());
+        let title = title_en
+            .clone()
+            .unwrap_or_else(|| entry.package_display_name.clone());
+
+        let (risk, desc_ru, desc_en) = if let Some(m) = meta {
+            (m.risk, m.desc_ru.to_string(), m.desc_en.to_string())
+        } else if entry.is_windows_package {
+            (
+                RiskLevel::Caution,
+                "Встроенная команда современного меню Windows 11. Безопасно скрывается через HKCU\\...\\Blocked.".to_string(),
+                "Built-in Windows 11 modern context menu command. Safely hidden via HKCU\\...\\Blocked.".to_string(),
+            )
+        } else {
+            (
+                RiskLevel::Safe,
+                "Команда MSIX-приложения в современном меню Windows 11. Безопасно скрывается без прав администратора (HKCU).".to_string(),
+                "MSIX app command in Windows 11 modern context menu. Safely hidden without admin rights (HKCU).".to_string(),
+            )
+        };
+
+        let icon_source = entry.exe_path.clone().or_else(|| entry.dll_path.clone());
+        let shared_scopes = summarize_win11_scopes(&entry.item_types);
+        let registry_path = format!(
+            r"Software\Classes\PackagedCom\Package\{}\Class\{}",
+            entry.package_full_name, entry.clsid
+        );
+
+        items.push(ContextMenuItem {
+            id: format!("win11:{}:{}", entry.clsid, entry.verb_id),
+            kind: ItemKind::Win11Command,
+            hive: RegistryHive::Hkcu,
+            scope_root: "Win11/MSIX".to_string(),
+            key_name: entry.verb_id,
+            registry_path,
+            title,
+            title_ru,
+            title_en,
+            description_ru: desc_ru,
+            description_en: desc_en,
+            risk,
+            enabled,
+            disable_reason,
+            is_extended: false,
+            is_default_verb: false,
+            has_submenu: false,
+            requires_elevation: disable_reason == DisableReason::BlockedHklm,
+            command: entry.exe_path,
+            icon_source,
+            clsid: Some(entry.clsid),
+            dll_path: entry.dll_path,
+            shared_scopes,
+        });
+    }
+}
+
 pub fn scan_context_menu(scope: &ContextScope) -> Vec<ContextMenuItem> {
     let blocked_hkcu = read_blocked_set(RegistryHive::Hkcu);
     let blocked_hklm = read_blocked_set(RegistryHive::Hklm);
-    let clsid_scopes = collect_clsid_scope_map();
 
     let mut items = Vec::new();
-    for root in scope.registry_roots() {
-        for hive in [RegistryHive::Hkcu, RegistryHive::Hklm] {
-            scan_shell_verbs(hive, &root, &mut items);
-            scan_shellex_handlers(
-                hive,
-                &root,
-                &blocked_hkcu,
-                &blocked_hklm,
-                &clsid_scopes,
-                &mut items,
-            );
+    let roots = scope.registry_roots();
+    if !roots.is_empty() {
+        let clsid_scopes = collect_clsid_scope_map();
+        for root in roots {
+            for hive in [RegistryHive::Hkcu, RegistryHive::Hklm] {
+                scan_shell_verbs(hive, &root, &mut items);
+                scan_shellex_handlers(
+                    hive,
+                    &root,
+                    &blocked_hkcu,
+                    &blocked_hklm,
+                    &clsid_scopes,
+                    &mut items,
+                );
+            }
         }
     }
+
+    scan_win11_items(&scope.id(), &blocked_hkcu, &blocked_hklm, &mut items);
 
     items.sort_by(|a, b| {
         let risk_rank = |r: RiskLevel| match r {
@@ -603,5 +691,23 @@ mod tests {
         let roots = ContextScope::Extension("txt".to_string()).registry_roots();
         println!(".txt roots: {:?}", roots);
         assert!(roots.iter().any(|r| r == ".txt"));
+    }
+
+    #[test]
+    fn scans_win11_all_scope() {
+        assert_eq!(ContextScope::parse("win11_all"), ContextScope::Win11All);
+        let items = scan_context_menu(&ContextScope::Win11All);
+        println!("Win11All count: {}", items.len());
+        for item in &items {
+            println!(
+                "  [{:?}] {} | enabled={} | clsid={:?} | scopes={:?}",
+                item.kind,
+                item.title_ru.as_deref().unwrap_or(&item.title),
+                item.enabled,
+                item.clsid,
+                item.shared_scopes
+            );
+        }
+        assert!(items.iter().all(|i| i.kind == ItemKind::Win11Command));
     }
 }
