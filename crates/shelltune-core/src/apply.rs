@@ -435,8 +435,18 @@ pub fn build_toggle_mutations(item: &ContextMenuItem, enable: bool) -> (Vec<RegM
     }
 }
 
+fn is_protected_policy_subkey(subkey: &str) -> bool {
+    let lower = subkey.to_ascii_lowercase();
+    lower == r"software\policies"
+        || lower.starts_with(r"software\policies\")
+        || lower == r"software\microsoft\windows\currentversion\policies"
+        || lower.starts_with(r"software\microsoft\windows\currentversion\policies\")
+}
+
 pub fn plan_requires_elevation(mutations: &[RegMutation]) -> bool {
-    mutations.iter().any(|m| m.hive == RegistryHive::Hklm)
+    mutations
+        .iter()
+        .any(|m| m.hive == RegistryHive::Hklm || is_protected_policy_subkey(&m.subkey))
 }
 
 pub fn apply_plan(plan: &ApplyPlan) -> ApplyReport {
@@ -617,6 +627,7 @@ pub fn build_rollback_plan(backups_dir: &Path, backup_id: &str) -> Result<ApplyP
                 || lower.starts_with(r"software\classes\clsid\{")
                 || entry.value_name.eq_ignore_ascii_case("Start_TrackDocs")
                 || entry.value_name.eq_ignore_ascii_case("HubMode")
+                || entry.value_name.eq_ignore_ascii_case("NoRecentDocsHistory")
             {
                 needs_restart = true;
             }

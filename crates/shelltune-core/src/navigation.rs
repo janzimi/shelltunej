@@ -11,6 +11,7 @@ use winreg::RegKey;
 const EXPLORER_KEY: &str = r"Software\Microsoft\Windows\CurrentVersion\Explorer";
 const EXPLORER_ADV_KEY: &str = r"Software\Microsoft\Windows\CurrentVersion\Explorer\Advanced";
 const NAV_PANE_KEY: &str = r"Software\Microsoft\Windows\CurrentVersion\Explorer\Modules\NavPane";
+const POLICIES_EXPLORER_KEY: &str = r"Software\Microsoft\Windows\CurrentVersion\Policies\Explorer";
 const NON_ENUM_KEY: &str = r"Software\Microsoft\Windows\CurrentVersion\Policies\NonEnum";
 const DESKTOP_NS_KEY: &str = r"Software\Microsoft\Windows\CurrentVersion\Explorer\Desktop\NameSpace";
 const NS_HOME_WIN11_KEY: &str =
@@ -28,9 +29,12 @@ const CLSID_RECYCLE_BIN: &str = "{645FF040-5081-101B-9F08-00AA002F954E}";
 const CLSID_LINUX_WSL: &str = "{B2B4A4D1-2754-4140-A2EB-9A76D9D7CDC6}";
 const CLSID_ONEDRIVE: &str = "{018D5C66-4533-4307-9B53-224DE2ED1FE6}";
 
+const BUILD_WIN11_22H2: u32 = 22621;
+const BUILD_WIN11_24H2: u32 = 26100;
+
 const QA_ATTRIBUTES_NORMAL: u32 = 0xa010_0000;
 const QA_JUMPLIST_FILE: &str = "f01b4d95cf55d32a.automaticDestinations-ms";
-const QA_CACHE_WARN_BYTES: u64 = 24 * 1024;
+const QA_CACHE_WARN_BYTES: u64 = 256 * 1024;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -112,6 +116,48 @@ fn subkey_exists(hive: RegistryHive, subkey: &str) -> bool {
     hive_root(hive)
         .open_subkey_with_flags(subkey, KEY_READ)
         .is_ok()
+}
+
+fn has_hidden_by_default(subkey: &str) -> bool {
+    match read_reg_value(RegistryHive::Hklm, subkey, "HiddenByDefault") {
+        RegValueSnapshot::Dword(v) => v != 0,
+        RegValueSnapshot::String(s) => s.trim() == "1",
+        _ => false,
+    }
+}
+
+fn is_home_namespace_ok(
+    is_win11: bool,
+    os_build: u32,
+    primary_exists: bool,
+    primary_hidden: bool,
+    win11_exists: bool,
+    win11_hidden: bool,
+) -> bool {
+    if !is_win11 {
+        return true;
+    }
+    if os_build >= BUILD_WIN11_24H2 {
+        primary_exists && !primary_hidden
+    } else if os_build >= BUILD_WIN11_22H2 {
+        (win11_exists && !win11_hidden) || (primary_exists && !primary_hidden)
+    } else {
+        primary_exists && !primary_hidden
+    }
+}
+
+fn is_gallery_namespace_ok(
+    os_build: u32,
+    desktop_exists: bool,
+    desktop_hidden: bool,
+    win11_exists: bool,
+    win11_hidden: bool,
+) -> bool {
+    if os_build >= BUILD_WIN11_24H2 {
+        desktop_exists && !desktop_hidden
+    } else {
+        (win11_exists && !win11_hidden) || (desktop_exists && !desktop_hidden)
+    }
 }
 
 fn is_empty_hkcu_clsid_residue(clsid: &str) -> bool {
@@ -282,7 +328,9 @@ fn filter_noop_mutations(mutations: Vec<RegMutation>) -> Vec<RegMutation> {
 pub fn scan_navigation_pane() -> NavigationState {
     let win = windows_version();
     let is_win11 = win.is_win11;
-    let is_win11_22h2_plus = is_win11 && win.build >= 22621;
+    let is_win11_22h2_plus = is_win11 && win.build >= BUILD_WIN11_22H2;
+    let is_win11_24h2_plus = is_win11 && win.build >= BUILD_WIN11_24H2;
+    let is_win11_feature_gated = is_win11_22h2_plus && !is_win11_24h2_plus;
 
     let mut anomalies = Vec::new();
     let mut nodes = Vec::new();
@@ -297,19 +345,20 @@ pub fn scan_navigation_pane() -> NavigationState {
     let ns_home_win11_dash = format!(r"{NS_HOME_WIN11_KEY}\-{CLSID_HOME}");
 
     let home_ns_primary_exists = subkey_exists(RegistryHive::Hklm, &ns_home_primary);
-    let home_ns_primary_hidden =
-        read_dword(RegistryHive::Hklm, &ns_home_primary, "HiddenByDefault") == Some(1);
+    let home_ns_primary_hidden = has_hidden_by_default(&ns_home_primary);
     let home_ns_win11_exists = subkey_exists(RegistryHive::Hklm, &ns_home_win11);
+    let home_ns_win11_hidden = has_hidden_by_default(&ns_home_win11);
     let home_ns_dash_exists = subkey_exists(RegistryHive::Hklm, &ns_home_disabled_dash)
         || subkey_exists(RegistryHive::Hklm, &ns_home_win11_dash);
 
-    let home_nav_ns_ok = if is_win11_22h2_plus {
-        home_ns_win11_exists || (home_ns_primary_exists && !home_ns_primary_hidden)
-    } else if is_win11 {
-        home_ns_primary_exists || home_ns_win11_exists
-    } else {
-        true
-    };
+    let home_nav_ns_ok = is_home_namespace_ok(
+        is_win11,
+        win.build,
+        home_ns_primary_exists,
+        home_ns_primary_hidden,
+        home_ns_win11_exists,
+        home_ns_win11_hidden,
+    );
 
     let (ne_home_cu, ne_home_lm) = non_enum_hidden(CLSID_HOME);
     let (ne_qa_cu, ne_qa_lm) = non_enum_hidden(CLSID_QUICK_ACCESS);
@@ -333,13 +382,31 @@ pub fn scan_navigation_pane() -> NavigationState {
 
     if is_win11 && !home_nav_ns_ok {
         home_health = NavHealth::Broken;
-        if is_win11_22h2_plus && home_ns_primary_exists && home_ns_primary_hidden {
+        if is_win11_24h2_plus && home_ns_primary_exists && home_ns_primary_hidden {
             home_issues_ru.push(
-                "Удалён ключ NameSpace_36354489\\{f874310e-...} при сохранившемся Desktop\\NameSpace с HiddenByDefault=1 — причина призрачной «Главной» с разделителем и задержек закрепления папок."
+                "В Desktop\\NameSpace\\{f874310e-...} остался флаг HiddenByDefault=1 от старых сборок или твикера — в Windows 11 24H2+ он полностью скрывает «Главную» и вызывает всплытие призрачного узла с разделителем."
                     .to_string(),
             );
             home_issues_en.push(
-                "NameSpace_36354489\\{f874310e-...} was deleted while Desktop\\NameSpace keeps HiddenByDefault=1 — causes phantom Home/separator glitches and delayed folder pinning."
+                "Legacy HiddenByDefault=1 remains in Desktop\\NameSpace\\{f874310e-...} — on Windows 11 24H2+ it hides Home and causes phantom Home/separator glitches."
+                    .to_string(),
+            );
+            anomalies.push(NavAnomaly {
+                code: "home_hidden_by_default_24h2".to_string(),
+                severity: NavHealth::Broken,
+                title_ru: "Лишний флаг HiddenByDefault=1 у «Главной» (Win11 24H2+)".to_string(),
+                title_en: "Legacy HiddenByDefault=1 on Home (Win11 24H2+)".to_string(),
+                detail_ru: "В Windows 11 24H2+ Проводник больше не читает NameSpace_36354489, поэтому флаг HiddenByDefault=1 в Desktop\\NameSpace\\{f874310e-...} скрывает «Главную» и ломает обновление Быстрого доступа. Заводской сброс удалит этот флаг.".to_string(),
+                detail_en: "Windows 11 24H2+ no longer reads NameSpace_36354489, so HiddenByDefault=1 in Desktop\\NameSpace\\{f874310e-...} hides Home and breaks Quick Access live updates. Factory reset removes this flag.".to_string(),
+                auto_fixable: true,
+            });
+        } else if is_win11_feature_gated && home_ns_primary_exists && home_ns_primary_hidden {
+            home_issues_ru.push(
+                "Удалён или скрыт ключ NameSpace_36354489\\{f874310e-...} при сохранившемся Desktop\\NameSpace с HiddenByDefault=1 — причина призрачной «Главной» с разделителем и задержек закрепления папок."
+                    .to_string(),
+            );
+            home_issues_en.push(
+                "NameSpace_36354489\\{f874310e-...} is missing or hidden while Desktop\\NameSpace keeps HiddenByDefault=1 — causes phantom Home/separator glitches and delayed folder pinning."
                     .to_string(),
             );
             anomalies.push(NavAnomaly {
@@ -347,30 +414,31 @@ pub fn scan_navigation_pane() -> NavigationState {
                 severity: NavHealth::Broken,
                 title_ru: "Удалена ветка «Главной» (NameSpace_36354489)".to_string(),
                 title_en: "Missing Win11 Home branch (NameSpace_36354489)".to_string(),
-                detail_ru: "Сторонний твикер удалил NameSpace_36354489\\{f874310e-...}, оставив HiddenByDefault=1 в Desktop\\NameSpace. Заводской сброс восстановит ключ и вернёт корректное поведение Быстрого доступа.".to_string(),
-                detail_en: "A tweaker deleted NameSpace_36354489\\{f874310e-...} while leaving HiddenByDefault=1 in Desktop\\NameSpace. Factory reset restores the key and fixes Quick Access glitches.".to_string(),
+                detail_ru: "Сторонний твикер удалил или скрыл NameSpace_36354489\\{f874310e-...}, оставив HiddenByDefault=1 в Desktop\\NameSpace. Заводской сброс восстановит ключ и вернёт корректное поведение Быстрого доступа.".to_string(),
+                detail_en: "A tweaker deleted or hid NameSpace_36354489\\{f874310e-...} while leaving HiddenByDefault=1 in Desktop\\NameSpace. Factory reset restores the key and fixes Quick Access glitches.".to_string(),
                 auto_fixable: true,
             });
         } else {
             home_issues_ru.push(
-                "Удалена системная регистрация узла «Главная» в Desktop\\NameSpace.".to_string(),
+                "Удалена или скрыта системная регистрация узла «Главная» в Desktop\\NameSpace."
+                    .to_string(),
             );
             home_issues_en.push(
-                "System Desktop\\NameSpace registration for Home is missing.".to_string(),
+                "System Desktop\\NameSpace registration for Home is missing or hidden.".to_string(),
             );
             anomalies.push(NavAnomaly {
                 code: "home_namespace_missing".to_string(),
                 severity: NavHealth::Broken,
                 title_ru: "Удалена системная регистрация узла «Главная»".to_string(),
                 title_en: "Missing Home NameSpace registration".to_string(),
-                detail_ru: "Отсутствует регистрация {f874310e-...} в реестре. Заводской сброс восстановит её.".to_string(),
-                detail_en: "{f874310e-...} registration is missing from the registry. Factory reset will restore it.".to_string(),
+                detail_ru: "Отсутствует или скрыта регистрация {f874310e-...} в реестре. Заводской сброс восстановит её.".to_string(),
+                detail_en: "{f874310e-...} registration is missing or hidden in the registry. Factory reset will restore it.".to_string(),
                 auto_fixable: true,
             });
         }
     }
 
-    if is_win11_22h2_plus && !home_ns_win11_exists && home_pinned_override == Some(true) {
+    if is_win11_feature_gated && !home_ns_win11_exists && home_pinned_override == Some(true) {
         home_health = NavHealth::Broken;
         home_issues_ru.push(
             "В HKCU принудительно выставлен IsPinnedToNameSpaceTree=1 при удалённом NameSpace_36354489 — при откреплении папки Проводник временно возвращает «Главную»."
@@ -506,6 +574,33 @@ pub fn scan_navigation_pane() -> NavigationState {
         });
     }
 
+    let no_recent_docs_hkcu =
+        read_dword(RegistryHive::Hkcu, POLICIES_EXPLORER_KEY, "NoRecentDocsHistory") == Some(1);
+    let no_recent_docs_hklm =
+        read_dword(RegistryHive::Hklm, POLICIES_EXPLORER_KEY, "NoRecentDocsHistory") == Some(1);
+    if no_recent_docs_hkcu || no_recent_docs_hklm {
+        if home_health == NavHealth::Ok {
+            home_health = NavHealth::Conflict;
+        }
+        home_issues_ru.push(
+            "Активна политика Policies\\Explorer\\NoRecentDocsHistory=1 — блокирует живое обновление Быстрого доступа и недавних файлов."
+                .to_string(),
+        );
+        home_issues_en.push(
+            "Policy Policies\\Explorer\\NoRecentDocsHistory=1 is active — blocks live Quick Access and recent files updates."
+                .to_string(),
+        );
+        anomalies.push(NavAnomaly {
+            code: "no_recent_docs_policy".to_string(),
+            severity: NavHealth::Conflict,
+            title_ru: "Активна политика NoRecentDocsHistory=1".to_string(),
+            title_en: "NoRecentDocsHistory=1 policy is active".to_string(),
+            detail_ru: "Параметр Policies\\Explorer\\NoRecentDocsHistory=1 отключает историю недавних документов и нарушает обновление закреплённых папок. Заводской сброс удалит его.".to_string(),
+            detail_en: "Policies\\Explorer\\NoRecentDocsHistory=1 disables recent document history and breaks Quick Access updates. Factory reset will remove it.".to_string(),
+            auto_fixable: true,
+        });
+    }
+
     let home_clsid_residue = is_empty_hkcu_clsid_residue(CLSID_HOME);
     let gallery_clsid_residue = is_win11_22h2_plus && is_empty_hkcu_clsid_residue(CLSID_GALLERY);
     if home_clsid_residue {
@@ -533,6 +628,20 @@ pub fn scan_navigation_pane() -> NavigationState {
         });
     }
 
+    if is_win11 && home_pinned_override == Some(false) {
+        if home_health == NavHealth::Ok {
+            home_health = NavHealth::Conflict;
+        }
+        home_issues_ru.push(
+            "Ограничение Windows 11: пока «Главная» скрыта, новые закрепления и открепления папок появляются только после переоткрытия или перезапуска Проводника."
+                .to_string(),
+        );
+        home_issues_en.push(
+            "Windows 11 limitation: while Home is hidden, newly pinned or unpinned folders only update after reopening or restarting Explorer."
+                .to_string(),
+        );
+    }
+
     let home_visible = !hub_hidden
         && home_nav_ns_ok
         && !ne_home_cu
@@ -542,8 +651,15 @@ pub fn scan_navigation_pane() -> NavigationState {
         && home_pinned_override != Some(false)
         && qa_pinned_override != Some(false);
 
-    let home_needs_uac =
-        !is_win11 || hub_hklm == Some(1) || ne_home_lm || ne_qa_lm || !home_nav_ns_ok;
+    let home_needs_uac = !is_win11
+        || hub_hklm == Some(1)
+        || ne_home_cu
+        || ne_home_lm
+        || ne_qa_cu
+        || ne_qa_lm
+        || !home_nav_ns_ok
+        || no_recent_docs_hkcu
+        || no_recent_docs_hklm;
 
     nodes.push(NavNode {
         id: "home".to_string(),
@@ -559,8 +675,20 @@ pub fn scan_navigation_pane() -> NavigationState {
         } else {
             "Quick Access".to_string()
         },
-        desc_ru: "Верхний узел с закреплёнными папками и недавними файлами. Включение автоматически восстанавливает NameSpace_36354489 и снимает конфликты.".to_string(),
-        desc_en: "Top node with pinned folders and recent files. Enabling automatically restores NameSpace_36354489 and clears conflicts.".to_string(),
+        desc_ru: if is_win11 {
+            "Верхний узел с закреплёнными папками и недавними файлами. В Windows 11 его скрытие отключает мгновенное обновление закреплённых папок до переоткрытия Проводника."
+                .to_string()
+        } else {
+            "Верхний узел с закреплёнными папками и недавними файлами. Включение автоматически снимает конфликты реестра."
+                .to_string()
+        },
+        desc_en: if is_win11 {
+            "Top node with pinned folders and recent files. On Windows 11, hiding it disables live updates for pinned folders until Explorer is reopened."
+                .to_string()
+        } else {
+            "Top node with pinned folders and recent files. Enabling automatically clears registry conflicts."
+                .to_string()
+        },
         visible: home_visible,
         factory_default: true,
         health: home_health,
@@ -573,11 +701,16 @@ pub fn scan_navigation_pane() -> NavigationState {
         let gal_ns = format!(r"{NS_GALLERY_WIN11_KEY}\{CLSID_GALLERY}");
         let gal_ns_desktop = format!(r"{DESKTOP_NS_KEY}\{CLSID_GALLERY}");
         let gal_ns_win11_exists = subkey_exists(RegistryHive::Hklm, &gal_ns);
+        let gal_ns_win11_hidden = has_hidden_by_default(&gal_ns);
         let gal_ns_desktop_exists = subkey_exists(RegistryHive::Hklm, &gal_ns_desktop);
-        let gal_ns_desktop_hidden =
-            read_dword(RegistryHive::Hklm, &gal_ns_desktop, "HiddenByDefault") == Some(1);
-        let gal_ns_ok =
-            gal_ns_win11_exists || (gal_ns_desktop_exists && !gal_ns_desktop_hidden);
+        let gal_ns_desktop_hidden = has_hidden_by_default(&gal_ns_desktop);
+        let gal_ns_ok = is_gallery_namespace_ok(
+            win.build,
+            gal_ns_desktop_exists,
+            gal_ns_desktop_hidden,
+            gal_ns_win11_exists,
+            gal_ns_win11_hidden,
+        );
         let (ne_cu, ne_lm) = non_enum_hidden(CLSID_GALLERY);
         let pinned = clsid_pinned_effective(CLSID_GALLERY, true);
         let gal_visible = gal_ns_ok && pinned && !ne_cu && !ne_lm;
@@ -585,27 +718,77 @@ pub fn scan_navigation_pane() -> NavigationState {
         let mut issues_en = Vec::new();
         let mut health = NavHealth::Ok;
 
-        if !gal_ns_win11_exists {
-            health = NavHealth::Conflict;
-            issues_ru.push("Удалён системный ключ Галереи в NameSpace_41040327.".to_string());
-            issues_en.push("Gallery key was deleted from NameSpace_41040327.".to_string());
+        if is_win11_24h2_plus && !gal_ns_ok {
+            health = NavHealth::Broken;
+            if gal_ns_desktop_exists && gal_ns_desktop_hidden {
+                issues_ru.push(
+                    "В Desktop\\NameSpace\\{e88865ea-...} остался флаг HiddenByDefault=1 — в Windows 11 24H2+ он полностью скрывает «Галерею»."
+                        .to_string(),
+                );
+                issues_en.push(
+                    "Legacy HiddenByDefault=1 remains in Desktop\\NameSpace\\{e88865ea-...} — hides Gallery on Windows 11 24H2+."
+                        .to_string(),
+                );
+                anomalies.push(NavAnomaly {
+                    code: "gallery_hidden_by_default_24h2".to_string(),
+                    severity: NavHealth::Broken,
+                    title_ru: "Лишний флаг HiddenByDefault=1 у «Галереи» (Win11 24H2+)".to_string(),
+                    title_en: "Legacy HiddenByDefault=1 on Gallery (Win11 24H2+)".to_string(),
+                    detail_ru: "В Windows 11 24H2+ Проводник больше не читает NameSpace_41040327, поэтому флаг HiddenByDefault=1 в Desktop\\NameSpace\\{e88865ea-...} скрывает «Галерею». Включение узла или заводской сброс удалит этот флаг.".to_string(),
+                    detail_en: "Windows 11 24H2+ no longer reads NameSpace_41040327, so HiddenByDefault=1 in Desktop\\NameSpace\\{e88865ea-...} hides Gallery. Enabling Gallery or Factory Reset removes this flag.".to_string(),
+                    auto_fixable: true,
+                });
+            } else {
+                issues_ru.push(
+                    "Удалена системная регистрация «Галереи» в Desktop\\NameSpace.".to_string(),
+                );
+                issues_en.push("Gallery registration is missing in Desktop\\NameSpace.".to_string());
+                anomalies.push(NavAnomaly {
+                    code: "gallery_namespace_missing".to_string(),
+                    severity: NavHealth::Broken,
+                    title_ru: "Удалена системная регистрация «Галереи»".to_string(),
+                    title_en: "Missing Gallery NameSpace registration".to_string(),
+                    detail_ru: "Ключ {e88865ea-...} отсутствует в Desktop\\NameSpace. Включение узла или заводской сброс восстановит его.".to_string(),
+                    detail_en: "{e88865ea-...} is missing from Desktop\\NameSpace. Enabling Gallery or Factory Reset restores it.".to_string(),
+                    auto_fixable: true,
+                });
+            }
+        } else if is_win11_feature_gated && (!gal_ns_win11_exists || gal_ns_win11_hidden) {
+            health = if gal_ns_ok {
+                NavHealth::Conflict
+            } else {
+                NavHealth::Broken
+            };
+            issues_ru.push(
+                "Удалён или скрыт системный ключ Галереи в NameSpace_41040327.".to_string(),
+            );
+            issues_en.push("Gallery key is missing or hidden in NameSpace_41040327.".to_string());
             anomalies.push(NavAnomaly {
                 code: "gallery_namespace_missing".to_string(),
-                severity: NavHealth::Conflict,
+                severity: health,
                 title_ru: "Удалён ключ «Галереи» (NameSpace_41040327)".to_string(),
                 title_en: "Gallery key missing (NameSpace_41040327)".to_string(),
-                detail_ru: "Регистрация {e88865ea-...} отсутствует в NameSpace_41040327. Включение узла или заводской сброс восстановит её.".to_string(),
-                detail_en: "{e88865ea-...} is missing from NameSpace_41040327. Enabling Gallery or Factory Reset restores it.".to_string(),
+                detail_ru: "Регистрация {e88865ea-...} отсутствует или скрыта в NameSpace_41040327. Включение узла или заводской сброс восстановит её.".to_string(),
+                detail_en: "{e88865ea-...} is missing or hidden in NameSpace_41040327. Enabling Gallery or Factory Reset restores it.".to_string(),
                 auto_fixable: true,
             });
         }
+
         if ne_lm {
             if health == NavHealth::Ok {
                 health = NavHealth::Conflict;
             }
-            issues_ru.push("Галерея заблокирована системной политикой HKLM\\Policies\\NonEnum.".to_string());
+            issues_ru.push(
+                "Галерея заблокирована системной политикой HKLM\\Policies\\NonEnum.".to_string(),
+            );
             issues_en.push("Gallery is blocked by HKLM\\Policies\\NonEnum policy.".to_string());
         }
+
+        let gal_needs_uac = if is_win11_24h2_plus {
+            !gal_ns_ok || ne_cu || ne_lm
+        } else {
+            !gal_ns_win11_exists || gal_ns_win11_hidden || ne_cu || ne_lm
+        };
 
         nodes.push(NavNode {
             id: "gallery".to_string(),
@@ -620,7 +803,7 @@ pub fn scan_navigation_pane() -> NavigationState {
             health,
             issues_ru,
             issues_en,
-            requires_elevation_to_toggle: !gal_ns_win11_exists || ne_lm,
+            requires_elevation_to_toggle: gal_needs_uac,
         });
     }
 
@@ -640,7 +823,7 @@ pub fn scan_navigation_pane() -> NavigationState {
             health: NavHealth::Ok,
             issues_ru: Vec::new(),
             issues_en: Vec::new(),
-            requires_elevation_to_toggle: ne_lm,
+            requires_elevation_to_toggle: ne_cu || ne_lm,
         });
     }
 
@@ -660,7 +843,7 @@ pub fn scan_navigation_pane() -> NavigationState {
             health: NavHealth::Ok,
             issues_ru: Vec::new(),
             issues_en: Vec::new(),
-            requires_elevation_to_toggle: ne_lm,
+            requires_elevation_to_toggle: ne_cu || ne_lm,
         });
     }
 
@@ -680,7 +863,7 @@ pub fn scan_navigation_pane() -> NavigationState {
             health: NavHealth::Ok,
             issues_ru: Vec::new(),
             issues_en: Vec::new(),
-            requires_elevation_to_toggle: ne_lm,
+            requires_elevation_to_toggle: ne_cu || ne_lm,
         });
     }
 
@@ -720,7 +903,7 @@ pub fn scan_navigation_pane() -> NavigationState {
             health: NavHealth::Ok,
             issues_ru: Vec::new(),
             issues_en: Vec::new(),
-            requires_elevation_to_toggle: ne_lm,
+            requires_elevation_to_toggle: ne_cu || ne_lm,
         });
     }
 
@@ -763,7 +946,7 @@ pub fn scan_navigation_pane() -> NavigationState {
                 health: NavHealth::Ok,
                 issues_ru: Vec::new(),
                 issues_en: Vec::new(),
-                requires_elevation_to_toggle: ne_lm,
+                requires_elevation_to_toggle: ne_cu || ne_lm,
             });
         }
     }
@@ -845,21 +1028,83 @@ fn clear_non_enum(clsid: &str, label: &str, out: &mut Vec<RegMutation>) {
     });
 }
 
+fn clear_no_recent_docs_policy(label: &str, out: &mut Vec<RegMutation>) {
+    out.push(RegMutation {
+        hive: RegistryHive::Hkcu,
+        subkey: POLICIES_EXPLORER_KEY.to_string(),
+        value_name: "NoRecentDocsHistory".to_string(),
+        target: RegValueSnapshot::Missing,
+        label: label.to_string(),
+    });
+    out.push(RegMutation {
+        hive: RegistryHive::Hklm,
+        subkey: POLICIES_EXPLORER_KEY.to_string(),
+        value_name: "NoRecentDocsHistory".to_string(),
+        target: RegValueSnapshot::Missing,
+        label: label.to_string(),
+    });
+}
+
 fn ensure_win11_home_namespaces(os_build: u32, label: &str, out: &mut Vec<RegMutation>) {
-    if os_build >= 22621 {
-        let ns_win11 = format!(r"{NS_HOME_WIN11_KEY}\{CLSID_HOME}");
-        if !subkey_exists(RegistryHive::Hklm, &ns_win11) {
+    let ns_primary = format!(r"{DESKTOP_NS_KEY}\{CLSID_HOME}");
+
+    if os_build >= BUILD_WIN11_24H2 {
+        if !subkey_exists(RegistryHive::Hklm, &ns_primary) {
             out.push(RegMutation {
                 hive: RegistryHive::Hklm,
-                subkey: ns_win11,
+                subkey: ns_primary.clone(),
                 value_name: String::new(),
                 target: RegValueSnapshot::String("CLSID_MSGraphHomeFolder".to_string()),
                 label: label.to_string(),
             });
         }
+        out.push(RegMutation {
+            hive: RegistryHive::Hklm,
+            subkey: ns_primary,
+            value_name: "HiddenByDefault".to_string(),
+            target: RegValueSnapshot::Missing,
+            label: label.to_string(),
+        });
+        return;
     }
 
-    let ns_primary = format!(r"{DESKTOP_NS_KEY}\{CLSID_HOME}");
+    if os_build >= BUILD_WIN11_22H2 {
+        let ns_win11 = format!(r"{NS_HOME_WIN11_KEY}\{CLSID_HOME}");
+        if !subkey_exists(RegistryHive::Hklm, &ns_win11) {
+            out.push(RegMutation {
+                hive: RegistryHive::Hklm,
+                subkey: ns_win11.clone(),
+                value_name: String::new(),
+                target: RegValueSnapshot::String("CLSID_MSGraphHomeFolder".to_string()),
+                label: label.to_string(),
+            });
+        }
+        out.push(RegMutation {
+            hive: RegistryHive::Hklm,
+            subkey: ns_win11,
+            value_name: "HiddenByDefault".to_string(),
+            target: RegValueSnapshot::Missing,
+            label: label.to_string(),
+        });
+        if !subkey_exists(RegistryHive::Hklm, &ns_primary) {
+            out.push(RegMutation {
+                hive: RegistryHive::Hklm,
+                subkey: ns_primary.clone(),
+                value_name: String::new(),
+                target: RegValueSnapshot::String("CLSID_MSGraphHomeFolder".to_string()),
+                label: label.to_string(),
+            });
+            out.push(RegMutation {
+                hive: RegistryHive::Hklm,
+                subkey: ns_primary,
+                value_name: "HiddenByDefault".to_string(),
+                target: RegValueSnapshot::Dword(1),
+                label: label.to_string(),
+            });
+        }
+        return;
+    }
+
     if !subkey_exists(RegistryHive::Hklm, &ns_primary) {
         out.push(RegMutation {
             hive: RegistryHive::Hklm,
@@ -868,9 +1113,71 @@ fn ensure_win11_home_namespaces(os_build: u32, label: &str, out: &mut Vec<RegMut
             target: RegValueSnapshot::String("CLSID_MSGraphHomeFolder".to_string()),
             label: label.to_string(),
         });
+    }
+    out.push(RegMutation {
+        hive: RegistryHive::Hklm,
+        subkey: ns_primary,
+        value_name: "HiddenByDefault".to_string(),
+        target: RegValueSnapshot::Missing,
+        label: label.to_string(),
+    });
+}
+
+fn ensure_win11_gallery_namespaces(os_build: u32, label: &str, out: &mut Vec<RegMutation>) {
+    if os_build < BUILD_WIN11_22H2 {
+        return;
+    }
+
+    let gal_ns_desktop = format!(r"{DESKTOP_NS_KEY}\{CLSID_GALLERY}");
+
+    if os_build >= BUILD_WIN11_24H2 {
+        if !subkey_exists(RegistryHive::Hklm, &gal_ns_desktop) {
+            out.push(RegMutation {
+                hive: RegistryHive::Hklm,
+                subkey: gal_ns_desktop.clone(),
+                value_name: String::new(),
+                target: RegValueSnapshot::String(CLSID_GALLERY.to_string()),
+                label: label.to_string(),
+            });
+        }
         out.push(RegMutation {
             hive: RegistryHive::Hklm,
-            subkey: ns_primary,
+            subkey: gal_ns_desktop,
+            value_name: "HiddenByDefault".to_string(),
+            target: RegValueSnapshot::Missing,
+            label: label.to_string(),
+        });
+        return;
+    }
+
+    let gal_ns_win11 = format!(r"{NS_GALLERY_WIN11_KEY}\{CLSID_GALLERY}");
+    if !subkey_exists(RegistryHive::Hklm, &gal_ns_win11) {
+        out.push(RegMutation {
+            hive: RegistryHive::Hklm,
+            subkey: gal_ns_win11.clone(),
+            value_name: String::new(),
+            target: RegValueSnapshot::String("Gallery".to_string()),
+            label: label.to_string(),
+        });
+    }
+    out.push(RegMutation {
+        hive: RegistryHive::Hklm,
+        subkey: gal_ns_win11,
+        value_name: "HiddenByDefault".to_string(),
+        target: RegValueSnapshot::Missing,
+        label: label.to_string(),
+    });
+    if !subkey_exists(RegistryHive::Hklm, &gal_ns_desktop) {
+        out.push(RegMutation {
+            hive: RegistryHive::Hklm,
+            subkey: gal_ns_desktop.clone(),
+            value_name: String::new(),
+            target: RegValueSnapshot::String(CLSID_GALLERY.to_string()),
+            label: label.to_string(),
+        });
+        out.push(RegMutation {
+            hive: RegistryHive::Hklm,
+            subkey: gal_ns_desktop,
             value_name: "HiddenByDefault".to_string(),
             target: RegValueSnapshot::Dword(1),
             label: label.to_string(),
@@ -912,6 +1219,7 @@ pub fn build_nav_node_toggle_plan(
                 });
                 clear_non_enum(CLSID_HOME, &label, &mut mutations);
                 clear_non_enum(CLSID_QUICK_ACCESS, &label, &mut mutations);
+                clear_no_recent_docs_policy("NoRecentDocsHistory", &mut mutations);
                 mutations.push(RegMutation {
                     hive: RegistryHive::Hkcu,
                     subkey: clsid_hkcu_path(CLSID_HOME),
@@ -948,13 +1256,6 @@ pub fn build_nav_node_toggle_plan(
             } else if state.is_win11 {
                 mutations.push(RegMutation {
                     hive: RegistryHive::Hkcu,
-                    subkey: NON_ENUM_KEY.to_string(),
-                    value_name: CLSID_HOME.to_string(),
-                    target: RegValueSnapshot::Dword(1),
-                    label: label.clone(),
-                });
-                mutations.push(RegMutation {
-                    hive: RegistryHive::Hkcu,
                     subkey: clsid_hkcu_path(CLSID_HOME),
                     value_name: "System.IsPinnedToNameSpaceTree".to_string(),
                     target: RegValueSnapshot::Dword(0),
@@ -980,24 +1281,8 @@ pub fn build_nav_node_toggle_plan(
                     target: RegValueSnapshot::Missing,
                     label: label.clone(),
                 });
-                let gal_ns = format!(r"{NS_GALLERY_WIN11_KEY}\{CLSID_GALLERY}");
-                if !subkey_exists(RegistryHive::Hklm, &gal_ns) {
-                    mutations.push(RegMutation {
-                        hive: RegistryHive::Hklm,
-                        subkey: gal_ns,
-                        value_name: String::new(),
-                        target: RegValueSnapshot::String("Gallery".to_string()),
-                        label: label.clone(),
-                    });
-                }
+                ensure_win11_gallery_namespaces(state.os_build, &label, &mut mutations);
             } else {
-                mutations.push(RegMutation {
-                    hive: RegistryHive::Hkcu,
-                    subkey: NON_ENUM_KEY.to_string(),
-                    value_name: CLSID_GALLERY.to_string(),
-                    target: RegValueSnapshot::Dword(1),
-                    label: label.clone(),
-                });
                 mutations.push(RegMutation {
                     hive: RegistryHive::Hkcu,
                     subkey: clsid_hkcu_path(CLSID_GALLERY),
@@ -1140,6 +1425,7 @@ pub fn build_navigation_factory_reset_plan(backups_dir: &Path) -> ApplyPlan {
         target: RegValueSnapshot::Missing,
         label: "HubMode (HKLM)".to_string(),
     });
+    clear_no_recent_docs_policy("NoRecentDocsHistory", &mut mutations);
 
     for clsid in [
         CLSID_HOME,
@@ -1182,19 +1468,11 @@ pub fn build_navigation_factory_reset_plan(backups_dir: &Path) -> ApplyPlan {
 
     if state.is_win11 {
         ensure_win11_home_namespaces(state.os_build, "Restore Home NameSpace", &mut mutations);
-
-        if state.os_build >= 22621 {
-            let gal_ns = format!(r"{NS_GALLERY_WIN11_KEY}\{CLSID_GALLERY}");
-            if !subkey_exists(RegistryHive::Hklm, &gal_ns) {
-                mutations.push(RegMutation {
-                    hive: RegistryHive::Hklm,
-                    subkey: gal_ns,
-                    value_name: String::new(),
-                    target: RegValueSnapshot::String("Gallery".to_string()),
-                    label: "Restore Gallery NameSpace".to_string(),
-                });
-            }
-        }
+        ensure_win11_gallery_namespaces(
+            state.os_build,
+            "Restore Gallery NameSpace",
+            &mut mutations,
+        );
     }
 
     for node in &state.nodes {
@@ -1286,6 +1564,24 @@ pub fn build_navigation_factory_reset_plan(backups_dir: &Path) -> ApplyPlan {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn evaluates_win10_and_win11_namespace_matrix() {
+        assert!(is_home_namespace_ok(false, 19045, false, true, false, true));
+
+        assert!(is_home_namespace_ok(true, 22631, true, true, true, false));
+        assert!(!is_home_namespace_ok(true, 22631, true, true, false, false));
+        assert!(!is_home_namespace_ok(true, 22631, true, true, true, true));
+
+        assert!(!is_home_namespace_ok(true, 26100, true, true, true, false));
+        assert!(is_home_namespace_ok(true, 26100, true, false, false, false));
+        assert!(!is_home_namespace_ok(true, 26300, false, false, true, false));
+
+        assert!(is_gallery_namespace_ok(22631, true, true, true, false));
+        assert!(!is_gallery_namespace_ok(22631, true, true, false, false));
+        assert!(!is_gallery_namespace_ok(26100, true, true, true, false));
+        assert!(is_gallery_namespace_ok(26300, true, false, false, false));
+    }
 
     #[test]
     fn scans_real_navigation_pane_and_diagnostics() {

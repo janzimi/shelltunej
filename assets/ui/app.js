@@ -303,6 +303,8 @@ const NAV_ICONS = {
   drive: '<svg viewBox="0 0 24 24"><line x1="22" y1="12" x2="2" y2="12"/><path d="M5.45 5.11L2 12v6a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2v-6l-3.45-6.89A2 2 0 0 0 16.76 4H7.24a2 2 0 0 0-1.79 1.11z"/></svg>'
 };
 
+const QA_CACHE_WARN_BYTES = 262144;
+
 const shellEl = document.getElementById("window-shell");
 const titlebar = document.getElementById("titlebar");
 const osPill = document.getElementById("os-pill");
@@ -822,6 +824,8 @@ function renderNavPreview() {
 
   const byId = new Map(navState.nodes.map((n) => [n.id, n]));
   const nodeLabel = (n) => (lang === "ru" ? n.title_ru : n.title_en);
+  const win11Grouped = Boolean(navState.is_win11 && navState.os_build >= 22621);
+  const hasHubMode = (navState.anomalies || []).some((a) => a.code === "hub_mode_enabled");
   const sections = [];
 
   const topGroup = [];
@@ -834,12 +838,14 @@ function renderNavPreview() {
           <span class="mock-nav-label">${escapeHtml(nodeLabel(home))}</span>
         </div>
       `);
-      topGroup.push(`
-        <div class="mock-nav-item sub">
-          ${NAV_ICONS.folder}
-          <span class="mock-nav-label">${escapeHtml(t.mockPinnedSample)}</span>
-        </div>
-      `);
+      if (!win11Grouped) {
+        topGroup.push(`
+          <div class="mock-nav-item sub">
+            ${NAV_ICONS.folder}
+            <span class="mock-nav-label">${escapeHtml(t.mockPinnedSample)}</span>
+          </div>
+        `);
+      }
     } else if (home.health === "broken") {
       topGroup.push(`
         <div class="mock-nav-item interactive broken-hint" data-nav-id="home">
@@ -860,6 +866,15 @@ function renderNavPreview() {
     `);
   }
   if (topGroup.length > 0) sections.push(topGroup.join(""));
+
+  if (win11Grouped && !hasHubMode) {
+    sections.push(`
+      <div class="mock-nav-item muted">
+        ${NAV_ICONS.folder}
+        <span class="mock-nav-label">${escapeHtml(t.mockPinnedSample)}</span>
+      </div>
+    `);
+  }
 
   const cloudNodes = navState.nodes.filter((n) => n.group === "cloud" && n.id !== "linux_wsl" && n.visible);
   if (cloudNodes.length > 0) {
@@ -1061,7 +1076,7 @@ function renderNavigation() {
 
   const cache = navState.qa_cache;
   const cacheKb = cache.exists ? Math.max(1, Math.round(cache.size_bytes / 1024)) : 0;
-  const cacheWarn = cache.exists && cache.size_bytes >= 24576;
+  const cacheWarn = cache.exists && cache.size_bytes >= QA_CACHE_WARN_BYTES;
   const cacheDesc = !cache.exists
     ? t.navCacheMissing
     : cacheWarn
@@ -1100,7 +1115,7 @@ function openNavResetModal() {
   const kb = cache && cache.exists ? Math.max(1, Math.round(cache.size_bytes / 1024)) : 0;
   navResetCacheCaption.textContent = t.navResetCacheCap(kb);
   navResetCacheCheck.disabled = !cache || !cache.exists;
-  navResetCacheCheck.checked = Boolean(cache && cache.exists && cache.size_bytes >= 24576);
+  navResetCacheCheck.checked = Boolean(cache && cache.exists && cache.size_bytes >= QA_CACHE_WARN_BYTES);
   navResetModal.hidden = false;
 }
 
