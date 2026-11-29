@@ -297,6 +297,13 @@ fn read_reg_default_string(root: HKEY, subkey: &str) -> Option<String> {
     result
 }
 
+fn file_exists_safe(path: &Path) -> bool {
+    match fs::symlink_metadata(path) {
+        Ok(meta) => !meta.is_dir(),
+        Err(e) => e.kind() != std::io::ErrorKind::NotFound,
+    }
+}
+
 fn lookup_app_paths(file_name: &str) -> Option<String> {
     let mut candidates = vec![file_name.to_string()];
     if !file_name.contains('.') {
@@ -309,7 +316,7 @@ fn lookup_app_paths(file_name: &str) -> Option<String> {
         );
         for root in [HKEY_CURRENT_USER, HKEY_LOCAL_MACHINE] {
             if let Some(path) = read_reg_default_string(root, &subkey) {
-                if Path::new(&path).exists() {
+                if file_exists_safe(Path::new(&path)) {
                     return Some(path);
                 }
             }
@@ -317,6 +324,49 @@ fn lookup_app_paths(file_name: &str) -> Option<String> {
     }
 
     None
+}
+
+pub fn binary_exists(raw_path: &str) -> bool {
+    let expanded = expand_env_vars(raw_path.trim().trim_matches('"'));
+    let clean = expanded.trim().trim_matches('"');
+    if clean.is_empty() || clean.starts_with('%') || clean.starts_with(r"\\") {
+        return true;
+    }
+    if !clean.contains(char::is_whitespace) {
+        if let Some(colon_idx) = clean.find(':') {
+            if colon_idx != 1 {
+                return true;
+            }
+        }
+    }
+
+    let path = Path::new(clean);
+    if file_exists_safe(path) {
+        return true;
+    }
+
+    if clean.contains('\\') || clean.contains('/') {
+        if path.extension().is_none() {
+            for ext in [".exe", ".com", ".cmd", ".bat"] {
+                if file_exists_safe(Path::new(&format!("{clean}{ext}"))) {
+                    return true;
+                }
+            }
+        }
+        return false;
+    }
+
+    if search_path_win32(clean).is_some() {
+        return true;
+    }
+    if !clean.contains('.') {
+        for ext in [".cmd", ".bat", ".com"] {
+            if search_path_once(clean, Some(ext)).is_some() {
+                return true;
+            }
+        }
+    }
+    lookup_app_paths(clean).is_some()
 }
 
 fn resolve_binary_path(path: &str) -> String {

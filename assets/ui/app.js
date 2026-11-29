@@ -23,6 +23,7 @@ const I18N = {
     scopeDirBg: "Фон папки",
     scopeDrive: "Диски",
     scopeDesktop: "Раб. стол",
+    scopeRecycleBin: "Корзина",
     scopeWin11: "Win 11",
     searchPlaceholder: "Поиск по названию, пути или CLSID...",
     refresh: "Обновить список",
@@ -34,6 +35,13 @@ const I18N = {
     riskCritical: "Критично",
     submenuTag: "Подменю",
     pendingTag: "Ожидает UAC",
+    missingBinaryTag: "Нет файла",
+    missingBinaryHint: "Файл программы или DLL не найден на диске — вероятный след удалённого приложения.",
+    orphanBlockedTitle: (n) => `Осиротевшие записи в Shell Extensions\\Blocked (${n})`,
+    orphanBlockedDesc: "Эти CLSID отсутствуют в реестре и в MSIX/PackagedCom — следы удалённых программ. Очистка создаёт бэкап (JSON + .reg).",
+    orphanBlockedClean: "Очистить",
+    orphanBlockedCleanUac: "Очистить (UAC)",
+    orphanBlockedCleaning: "Очистка...",
     sharedPrefix: "Также влияет на:",
     detailReg: "Реестр",
     detailCmd: "Команда",
@@ -140,7 +148,8 @@ const I18N = {
       directory: "Папки",
       directory_background: "Фон папки",
       desktop_background: "Раб. стол",
-      drive: "Диски"
+      drive: "Диски",
+      recycle_bin: "Корзина"
     }
   },
   en: {
@@ -160,6 +169,7 @@ const I18N = {
     scopeDirBg: "Folder BG",
     scopeDrive: "Drives",
     scopeDesktop: "Desktop",
+    scopeRecycleBin: "Recycle Bin",
     scopeWin11: "Win 11",
     searchPlaceholder: "Search by title, path, or CLSID...",
     refresh: "Refresh list",
@@ -171,6 +181,13 @@ const I18N = {
     riskCritical: "Critical",
     submenuTag: "Submenu",
     pendingTag: "Pending UAC",
+    missingBinaryTag: "Missing file",
+    missingBinaryHint: "Executable or DLL is missing on disk — likely leftover from an uninstalled app.",
+    orphanBlockedTitle: (n) => `Orphaned entries in Shell Extensions\\Blocked (${n})`,
+    orphanBlockedDesc: "These CLSIDs are absent from both Registry and MSIX/PackagedCom — leftovers from removed apps. Cleanup creates a backup (JSON + .reg).",
+    orphanBlockedClean: "Clean",
+    orphanBlockedCleanUac: "Clean (UAC)",
+    orphanBlockedCleaning: "Cleaning...",
     sharedPrefix: "Also affects:",
     detailReg: "Registry",
     detailCmd: "Command",
@@ -277,7 +294,8 @@ const I18N = {
       directory: "Folders",
       directory_background: "Folder BG",
       desktop_background: "Desktop",
-      drive: "Drives"
+      drive: "Drives",
+      recycle_bin: "Recycle Bin"
     }
   }
 };
@@ -388,12 +406,14 @@ let isScanning = false;
 let isScanningNav = false;
 let shiftPreview = false;
 let isApplyingBatch = false;
+let isCleaningOrphans = false;
 let isNavBusy = false;
 let isRestartingExplorer = false;
 let needsExplorerRestart = false;
 let toastTimer = null;
 
 let currentItems = [];
+let orphanedBlocked = [];
 let navState = null;
 let backupsData = [];
 let selectedBackupId = null;
@@ -598,8 +618,9 @@ function renderPreview() {
 
   const parts = [];
   const isObjectScope = !activeScope.includes("background");
+  const showWin11Toolbar = isObjectScope && activeScope !== "recycle_bin";
 
-  if (win11 && isObjectScope) {
+  if (win11 && showWin11Toolbar) {
     parts.push(`
       <div class="mock-toolbar">
         <span title="Cut"><svg viewBox="0 0 24 24"><circle cx="6" cy="6" r="3"/><circle cx="6" cy="18" r="3"/><line x1="20" y1="4" x2="8.12" y2="15.88"/><line x1="14.47" y1="14.48" x2="20" y2="20"/></svg></span>
@@ -708,9 +729,11 @@ function renderItemBlock(item) {
             ${item.kind === "win11_command" ? '<span class="badge badge-win11">Win 11</span>' : ""}
             ${item.is_extended ? '<span class="badge badge-meta">Shift</span>' : ""}
             ${item.has_submenu ? `<span class="badge badge-meta">${escapeHtml(t.submenuTag)}</span>` : ""}
+            ${item.is_missing_binary ? `<span class="badge badge-missing">${escapeHtml(t.missingBinaryTag)}</span>` : ""}
             ${isPending ? `<span class="badge badge-pending">${escapeHtml(t.pendingTag)}</span>` : ""}
           </div>
           <div class="item-desc">${escapeHtml(desc)}</div>
+          ${item.is_missing_binary ? `<div class="item-issue-broken">${escapeHtml(t.missingBinaryHint)}</div>` : ""}
           ${sharedHtml}
         </div>
         <label class="switch" data-switch="1">
@@ -719,6 +742,42 @@ function renderItemBlock(item) {
         </label>
       </div>
       <div class="item-details">${detailLines.join("")}</div>
+    </div>
+  `;
+}
+
+function renderOrphanBlockedCard() {
+  if (!orphanedBlocked || orphanedBlocked.length === 0) return "";
+  const t = tr();
+  const needsUac = !STATE.is_elevated && orphanedBlocked.some((e) => e.requires_elevation);
+  const btnText = isCleaningOrphans
+    ? t.orphanBlockedCleaning
+    : needsUac
+      ? t.orphanBlockedCleanUac
+      : t.orphanBlockedClean;
+
+  const rows = orphanedBlocked.map((e) => {
+    const hive = e.hive === "hklm" ? "HKLM" : "HKCU";
+    const note = e.value_data ? `<div class="diag-item-detail">${escapeHtml(e.value_data)}</div>` : "";
+    return `
+      <div class="diag-item">
+        <div class="diag-item-top">
+          <span class="detail-v">${escapeHtml(e.clsid)}</span>
+          <span class="badge badge-meta">${hive}</span>
+        </div>
+        ${note}
+      </div>
+    `;
+  }).join("");
+
+  return `
+    <div class="diag-card">
+      <div class="diag-head">
+        <div class="diag-head-left">${SVG_WARN}<span>${escapeHtml(t.orphanBlockedTitle(orphanedBlocked.length))}</span></div>
+        <button type="button" class="btn btn-sm btn-primary" id="btn-clean-orphaned-blocked" ${isCleaningOrphans ? "disabled" : ""}>${escapeHtml(btnText)}</button>
+      </div>
+      <div class="diag-item-detail">${escapeHtml(t.orphanBlockedDesc)}</div>
+      <div class="diag-list">${rows}</div>
     </div>
   `;
 }
@@ -755,8 +814,11 @@ function renderContextList() {
     ? `${filtered.length} · ${t.hiddenCritical(hiddenCritical)}`
     : String(filtered.length);
 
+  const orphanBanner = !query ? renderOrphanBlockedCard() : "";
+
   if (filtered.length === 0) {
     ctxList.innerHTML = `
+      ${orphanBanner}
       <div class="card">
         <div class="empty-state">
           <div class="empty-title">${escapeHtml(t.emptyTitle)}</div>
@@ -809,7 +871,7 @@ function renderContextList() {
     `);
   }
 
-  ctxList.innerHTML = groups.join("");
+  ctxList.innerHTML = orphanBanner + groups.join("");
   renderPreview();
 }
 
@@ -1254,6 +1316,7 @@ window.__onContextItems = (payload) => {
   if (payload.scope !== activeScope) return;
   isScanning = false;
   currentItems = Array.isArray(payload.items) ? payload.items : [];
+  orphanedBlocked = Array.isArray(payload.orphaned_blocked) ? payload.orphaned_blocked : [];
   renderContextList();
 };
 
@@ -1314,6 +1377,7 @@ window.__onBackups = (list) => {
 window.__onApplyFinished = (res) => {
   const t = tr();
   isApplyingBatch = false;
+  isCleaningOrphans = false;
   (res.applied_ids || []).forEach((id) => busyIds.delete(id));
 
   if (res.cancelled) {
@@ -1521,6 +1585,13 @@ ctxList.addEventListener("change", (e) => {
 });
 
 ctxList.addEventListener("click", (e) => {
+  if (e.target.closest("#btn-clean-orphaned-blocked")) {
+    if (isCleaningOrphans || orphanedBlocked.length === 0) return;
+    isCleaningOrphans = true;
+    renderContextList();
+    post({ type: "clean_orphaned_blocked" });
+    return;
+  }
   if (e.target.closest("[data-switch]")) return;
   const main = e.target.closest(".item-main");
   if (!main) return;

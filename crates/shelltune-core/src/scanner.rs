@@ -3,7 +3,7 @@ use crate::win11::{
     entry_matches_scope, lookup_win11_meta, scan_win11_context_menus, summarize_win11_scopes,
 };
 use serde::{Deserialize, Serialize};
-use shelltune_interop::{expand_env_vars, resolve_mui_string};
+use shelltune_interop::{binary_exists, expand_env_vars, resolve_mui_string};
 use std::collections::{BTreeSet, HashMap, HashSet};
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -12,6 +12,7 @@ use winreg::RegKey;
 
 const BLOCKED_SUBKEY: &str =
     r"Software\Microsoft\Windows\CurrentVersion\Shell Extensions\Blocked";
+const RECYCLE_BIN_ROOT: &str = r"CLSID\{645FF040-5081-101B-9F08-00AA002F954E}";
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -21,6 +22,7 @@ pub enum ContextScope {
     DirectoryBackground,
     DesktopBackground,
     Drive,
+    RecycleBin,
     Win11All,
     Extension(String),
 }
@@ -33,6 +35,7 @@ impl ContextScope {
             ContextScope::DirectoryBackground,
             ContextScope::DesktopBackground,
             ContextScope::Drive,
+            ContextScope::RecycleBin,
         ]
     }
 
@@ -43,6 +46,7 @@ impl ContextScope {
             "directory_background" => ContextScope::DirectoryBackground,
             "desktop_background" => ContextScope::DesktopBackground,
             "drive" => ContextScope::Drive,
+            "recycle_bin" => ContextScope::RecycleBin,
             "win11_all" => ContextScope::Win11All,
             other => {
                 let ext = other.strip_prefix("ext:").unwrap_or(other);
@@ -58,6 +62,7 @@ impl ContextScope {
             ContextScope::DirectoryBackground => "directory_background".to_string(),
             ContextScope::DesktopBackground => "desktop_background".to_string(),
             ContextScope::Drive => "drive".to_string(),
+            ContextScope::RecycleBin => "recycle_bin".to_string(),
             ContextScope::Win11All => "win11_all".to_string(),
             ContextScope::Extension(ext) => format!("ext:{}", normalize_extension(ext)),
         }
@@ -76,7 +81,12 @@ impl ContextScope {
                 "DesktopBackground".to_string(),
                 r"Directory\Background".to_string(),
             ],
-            ContextScope::Drive => vec!["Drive".to_string(), "AllFilesystemObjects".to_string()],
+            ContextScope::Drive => vec![
+                "Drive".to_string(),
+                "Folder".to_string(),
+                "AllFilesystemObjects".to_string(),
+            ],
+            ContextScope::RecycleBin => vec![RECYCLE_BIN_ROOT.to_string()],
             ContextScope::Win11All => Vec::new(),
             ContextScope::Extension(ext) => resolve_extension_roots(ext),
         }
@@ -144,11 +154,20 @@ pub struct ContextMenuItem {
     pub is_default_verb: bool,
     pub has_submenu: bool,
     pub requires_elevation: bool,
+    pub is_missing_binary: bool,
     pub command: Option<String>,
     pub icon_source: Option<String>,
     pub clsid: Option<String>,
     pub dll_path: Option<String>,
     pub shared_scopes: Vec<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct OrphanBlockedEntry {
+    pub hive: RegistryHive,
+    pub clsid: String,
+    pub value_data: String,
+    pub requires_elevation: bool,
 }
 
 fn normalize_extension(ext: &str) -> String {
@@ -235,6 +254,54 @@ fn is_clsid(s: &str) -> bool {
     s.len() == 38 && s.starts_with('{') && s.ends_with('}')
 }
 
+fn is_clsid_registered(clsid: &str) -> bool {
+    let clsid_path = format!(r"Software\Classes\CLSID\{clsid}");
+    let packaged_path = format!(r"Software\Classes\PackagedCom\ClassIndex\{clsid}");
+    for hive in [RegistryHive::Hkcu, RegistryHive::Hklm] {
+        let root = hive.root_key();
+        if root.open_subkey_with_flags(&clsid_path, KEY_READ).is_ok()
+            || root.open_subkey_with_flags(&packaged_path, KEY_READ).is_ok()
+        {
+            return true;
+        }
+    }
+    false
+}
+
+pub fn scan_orphaned_blocked_clsids() -> Vec<OrphanBlockedEntry> {
+    let mut orphans = Vec::new();
+    for hive in [RegistryHive::Hkcu, RegistryHive::Hklm] {
+        let Ok(key) = hive.root_key().open_subkey_with_flags(BLOCKED_SUBKEY, KEY_READ) else {
+            continue;
+        };
+        for (name, _) in key.enum_values().flatten() {
+            let trimmed = name.trim();
+            let norm = trimmed.to_ascii_uppercase();
+            if !is_clsid(&norm) || is_clsid_registered(&norm) {
+                continue;
+            }
+            let value_data = key
+                .get_value::<String, _>(&name)
+                .unwrap_or_default()
+                .trim()
+                .to_string();
+            orphans.push(OrphanBlockedEntry {
+                hive,
+                clsid: trimmed.to_string(),
+                value_data,
+                requires_elevation: hive == RegistryHive::Hklm,
+            });
+        }
+    }
+    orphans.sort_by(|a, b| {
+        a.hive
+            .as_str()
+            .cmp(b.hive.as_str())
+            .then_with(|| a.clsid.to_ascii_uppercase().cmp(&b.clsid.to_ascii_uppercase()))
+    });
+    orphans
+}
+
 fn clean_menu_title(raw: &str) -> String {
     let mut out = String::with_capacity(raw.len());
     let mut chars = raw.chars().peekable();
@@ -267,6 +334,38 @@ fn extract_exe_from_command(cmd: &str) -> Option<String> {
     } else {
         Some(expand_env_vars(clean))
     }
+}
+
+fn command_executable_missing(cmd: &str) -> bool {
+    let trimmed = cmd.trim();
+    if trimmed.is_empty() {
+        return false;
+    }
+
+    if let Some(rest) = trimmed.strip_prefix('"') {
+        let exe = rest.split('"').next().unwrap_or("").trim();
+        if exe.is_empty() {
+            return false;
+        }
+        return !binary_exists(exe);
+    }
+
+    let expanded = expand_env_vars(trimmed);
+    let clean = expanded.trim();
+    if clean.is_empty() || clean.starts_with('%') || clean.starts_with(r"\\") {
+        return false;
+    }
+
+    for (idx, ch) in clean.char_indices() {
+        if ch.is_ascii_whitespace() {
+            let candidate = clean[..idx].trim();
+            if !candidate.is_empty() && binary_exists(candidate) {
+                return false;
+            }
+        }
+    }
+
+    !binary_exists(clean)
 }
 
 fn is_windows_binary(path: Option<&str>) -> bool {
@@ -465,14 +564,16 @@ fn find_sibling_exe(dll_path: &str) -> Option<String> {
     None
 }
 
-fn lookup_clsid_metadata(clsid: &str) -> (Option<String>, Option<String>, Option<String>) {
+fn lookup_clsid_metadata(clsid: &str) -> (Option<String>, Option<String>, Option<String>, bool) {
     let mut friendly: Option<String> = None;
     let mut dll: Option<String> = None;
     let mut default_icon: Option<String> = None;
+    let mut found_key = false;
 
     for hive in [RegistryHive::Hkcu, RegistryHive::Hklm] {
         let path = format!(r"Software\Classes\CLSID\{clsid}");
         if let Ok(key) = hive.root_key().open_subkey_with_flags(&path, KEY_READ) {
+            found_key = true;
             if friendly.is_none() {
                 if let Ok(val) = key.get_value::<String, _>("") {
                     let resolved = clean_menu_title(&resolve_mui_string(&val));
@@ -504,7 +605,21 @@ fn lookup_clsid_metadata(clsid: &str) -> (Option<String>, Option<String>, Option
         }
     }
 
-    (friendly, dll, default_icon)
+    if !found_key {
+        let pkg_path = format!(r"Software\Classes\PackagedCom\ClassIndex\{clsid}");
+        for hive in [RegistryHive::Hkcu, RegistryHive::Hklm] {
+            if hive
+                .root_key()
+                .open_subkey_with_flags(&pkg_path, KEY_READ)
+                .is_ok()
+            {
+                found_key = true;
+                break;
+            }
+        }
+    }
+
+    (friendly, dll, default_icon, found_key)
 }
 
 fn resolve_shellex_icon(
@@ -618,9 +733,9 @@ fn scan_shell_verbs(hive: RegistryHive, scope_root: &str, items: &mut Vec<Contex
             .filter(|s| is_clsid(s))
             .map(|s| s.to_ascii_uppercase());
 
-        let (_, handler_dll, handler_icon) = match handler_clsid.as_deref() {
+        let (_, handler_dll, handler_icon, handler_clsid_found) = match handler_clsid.as_deref() {
             Some(cid) => lookup_clsid_metadata(cid),
-            None => (None, None, None),
+            None => (None, None, None, false),
         };
 
         let raw_title = verb_key
@@ -703,6 +818,14 @@ fn scan_shell_verbs(hive: RegistryHive, scope_root: &str, items: &mut Vec<Contex
             )
         };
 
+        let is_missing_binary = match command_raw.as_deref() {
+            Some(cmd) => command_executable_missing(cmd),
+            None => match handler_dll.as_deref() {
+                Some(dll) => !binary_exists(dll),
+                None => handler_clsid.is_some() && !handler_clsid_found,
+            },
+        };
+
         let registry_path = format!(r"{}\{verb_name}", shell_path);
         items.push(ContextMenuItem {
             id: format!("shell:{}:{}:{}", hive.as_str(), scope_root, verb_name),
@@ -723,6 +846,7 @@ fn scan_shell_verbs(hive: RegistryHive, scope_root: &str, items: &mut Vec<Contex
             is_default_verb,
             has_submenu,
             requires_elevation: hive == RegistryHive::Hklm,
+            is_missing_binary,
             command: command_raw,
             icon_source,
             clsid: handler_clsid,
@@ -767,7 +891,11 @@ fn scan_shellex_handlers(
             continue;
         }
 
-        let (friendly_name, dll_path, default_icon) = lookup_clsid_metadata(&clsid);
+        let (friendly_name, dll_path, default_icon, clsid_found) = lookup_clsid_metadata(&clsid);
+        let is_missing_binary = match dll_path.as_deref() {
+            Some(dll) => !binary_exists(dll),
+            None => !clsid_found,
+        };
         let known = lookup_clsid(&clsid);
 
         let title_ru = known.and_then(|k| k.title_ru.clone());
@@ -829,6 +957,7 @@ fn scan_shellex_handlers(
             is_default_verb: false,
             has_submenu: false,
             requires_elevation,
+            is_missing_binary,
             command: None,
             icon_source,
             clsid: Some(clsid),
@@ -910,6 +1039,7 @@ fn scan_win11_items(
             is_default_verb: false,
             has_submenu: false,
             requires_elevation: disable_reason == DisableReason::BlockedHklm,
+            is_missing_binary: false,
             command: entry.exe_path,
             icon_source,
             clsid: Some(entry.clsid),
@@ -980,10 +1110,33 @@ mod tests {
             .registry_roots()
             .iter()
             .any(|r| r == "AllFilesystemObjects"));
+        assert!(ContextScope::Drive
+            .registry_roots()
+            .iter()
+            .any(|r| r == "Folder"));
         assert!(ContextScope::DesktopBackground
             .registry_roots()
             .iter()
             .any(|r| r == r"Directory\Background"));
+        assert_eq!(ContextScope::parse("recycle_bin"), ContextScope::RecycleBin);
+        assert_eq!(
+            ContextScope::RecycleBin.registry_roots(),
+            vec![RECYCLE_BIN_ROOT.to_string()]
+        );
+    }
+
+    #[test]
+    fn detects_missing_command_executables_without_false_positives() {
+        assert!(!command_executable_missing("cmd.exe /c echo ok"));
+        assert!(!command_executable_missing("\"%1\" %*"));
+        assert!(!command_executable_missing("ms-settings:display"));
+        assert!(!command_executable_missing(r"\\server\share\tool.exe %1"));
+        assert!(command_executable_missing(
+            r#""C:\NonExistent_ShellTuneJ_Dir\lo_clean.exe" "%1""#
+        ));
+        assert!(command_executable_missing(
+            r"C:\NonExistent ShellTuneJ Dir\lo_clean.exe %1"
+        ));
     }
 
     #[test]
@@ -1058,5 +1211,19 @@ mod tests {
             );
         }
         assert!(items.iter().all(|i| i.kind == ItemKind::Win11Command));
+    }
+
+    #[test]
+    fn scans_orphaned_blocked_clsids_without_false_positives() {
+        let orphans = scan_orphaned_blocked_clsids();
+        println!("Orphaned Blocked CLSIDs: {}", orphans.len());
+        for entry in &orphans {
+            println!(
+                "  [{:?}] {} (data='{}', uac={})",
+                entry.hive, entry.clsid, entry.value_data, entry.requires_elevation
+            );
+            assert!(is_clsid(&entry.clsid));
+            assert!(!is_clsid_registered(&entry.clsid.to_ascii_uppercase()));
+        }
     }
 }

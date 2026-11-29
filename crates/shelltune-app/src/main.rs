@@ -2,11 +2,12 @@
 
 use serde::{Deserialize, Serialize};
 use shelltune_core::{
-    apply_plan, build_nav_behavior_plan, build_nav_node_toggle_plan,
-    build_navigation_factory_reset_plan, build_rollback_plan, build_toggle_mutations, list_backups,
-    load_config, plan_requires_elevation, reset_quick_access_cache, save_config,
-    scan_context_menu, scan_navigation_pane, AppConfig, AppPaths, ApplyPlan, ApplyReport,
-    BackupSnapshot, ContextMenuItem, ContextScope, NavigationState, RegMutation,
+    apply_plan, build_clean_orphaned_blocked_plan, build_nav_behavior_plan,
+    build_nav_node_toggle_plan, build_navigation_factory_reset_plan, build_rollback_plan,
+    build_toggle_mutations, list_backups, load_config, plan_requires_elevation,
+    reset_quick_access_cache, save_config, scan_context_menu, scan_navigation_pane,
+    scan_orphaned_blocked_clsids, AppConfig, AppPaths, ApplyPlan, ApplyReport, BackupSnapshot,
+    ContextMenuItem, ContextScope, NavigationState, OrphanBlockedEntry, RegMutation,
 };
 use shelltune_interop::{
     enable_window_controls, extract_icon_png, force_redraw, is_elevated, local_timestamp,
@@ -96,6 +97,7 @@ struct ContextItemDto {
 struct ContextScanPayload {
     scope: String,
     items: Vec<ContextItemDto>,
+    orphaned_blocked: Vec<OrphanBlockedEntry>,
 }
 
 #[derive(Deserialize)]
@@ -148,6 +150,7 @@ enum IpcMessage {
     SaveConfig { config: AppConfig },
     ScanContext { scope: String },
     ApplyChanges { requests: Vec<ToggleRequest> },
+    CleanOrphanedBlocked,
     ScanNavigation,
     ToggleNavNode { node_id: String, enable: bool },
     ToggleNavBehavior { key: String, enabled: bool },
@@ -543,6 +546,7 @@ fn main() {
                         let parsed = ContextScope::parse(&scope);
                         let scope_id = parsed.id();
                         let scanned = scan_context_menu(&parsed);
+                        let orphaned_blocked = scan_orphaned_blocked_clsids();
                         {
                             let mut cache = scan_cache.lock().unwrap();
                             for item in &scanned {
@@ -566,6 +570,7 @@ fn main() {
                             ContextScanPayload {
                                 scope: scope_id,
                                 items,
+                                orphaned_blocked,
                             },
                         ));
                     });
@@ -645,6 +650,42 @@ fn main() {
                                 error: report.error,
                                 is_rollback: false,
                                 applied_ids,
+                            },
+                        ));
+                    });
+                }
+                IpcMessage::CleanOrphanedBlocked => {
+                    let clean_proxy = proxy.clone();
+                    let backups_dir = paths.backups_dir.clone();
+                    std::thread::spawn(move || {
+                        let orphans = scan_orphaned_blocked_clsids();
+                        if orphans.is_empty() {
+                            let _ = clean_proxy.send_event(AppEvent::ApplyFinished(
+                                ApplyFinishedPayload {
+                                    ok: true,
+                                    cancelled: false,
+                                    applied_count: 0,
+                                    backup_id: None,
+                                    needs_explorer_restart: false,
+                                    error: None,
+                                    is_rollback: false,
+                                    applied_ids: Vec::new(),
+                                },
+                            ));
+                            return;
+                        }
+                        let plan = build_clean_orphaned_blocked_plan(&backups_dir, &orphans);
+                        let (report, cancelled) = execute_plan(plan, elevated);
+                        let _ = clean_proxy.send_event(AppEvent::ApplyFinished(
+                            ApplyFinishedPayload {
+                                ok: report.ok,
+                                cancelled,
+                                applied_count: report.applied_count,
+                                backup_id: report.backup_id,
+                                needs_explorer_restart: report.needs_explorer_restart,
+                                error: report.error,
+                                is_rollback: false,
+                                applied_ids: Vec::new(),
                             },
                         ));
                     });

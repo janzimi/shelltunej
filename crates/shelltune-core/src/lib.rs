@@ -7,9 +7,9 @@ pub mod scanner;
 pub mod win11;
 
 pub use apply::{
-    apply_plan, build_rollback_plan, build_toggle_mutations, list_backups, plan_requires_elevation,
-    read_reg_value, ApplyPlan, ApplyReport, BackupEntry, BackupSnapshot, RegMutation,
-    RegValueSnapshot,
+    apply_plan, build_clean_orphaned_blocked_plan, build_rollback_plan, build_toggle_mutations,
+    list_backups, plan_requires_elevation, read_reg_value, ApplyPlan, ApplyReport, BackupEntry,
+    BackupSnapshot, RegMutation, RegValueSnapshot,
 };
 pub use config::{load_config, save_config, AppConfig, AppPaths};
 pub use known::RiskLevel;
@@ -20,6 +20,7 @@ pub use navigation::{
 };
 pub use qa_cache::{reset_quick_access_cache, QuickAccessResetReport};
 pub use scanner::{
-    scan_context_menu, ContextMenuItem, ContextScope, DisableReason, ItemKind, RegistryHive,
+    scan_context_menu, scan_orphaned_blocked_clsids, ContextMenuItem, ContextScope, DisableReason,
+    ItemKind, OrphanBlockedEntry, RegistryHive,
 };
 pub use win11::{scan_win11_context_menus, Win11MenuEntry};

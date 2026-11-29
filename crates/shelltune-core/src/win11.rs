@@ -131,6 +131,7 @@ pub fn entry_matches_scope(entry: &Win11MenuEntry, scope_id: &str) -> bool {
             "directory_background" => t == r"directory\background",
             "desktop_background" => t == "desktopbackground" || t == r"directory\background",
             "drive" => t == "drive" || t == "folder" || t == "allfilesystemobjects",
+            "recycle_bin" => t == r"clsid\{645ff040-5081-101b-9f08-00aa002f954e}",
             other => {
                 if let Some(ext) = other.strip_prefix("ext:") {
                     t == ext.to_ascii_lowercase()
@@ -160,6 +161,7 @@ pub fn summarize_win11_scopes(item_types: &[String]) -> Vec<String> {
             r"directory\background" => Some("directory_background"),
             "desktopbackground" => Some("desktop_background"),
             "drive" => Some("drive"),
+            r"clsid\{645ff040-5081-101b-9f08-00aa002f954e}" => Some("recycle_bin"),
             "allfilesystemobjects" => {
                 if !scopes.iter().any(|s| s == "all_files") {
                     scopes.push("all_files".to_string());

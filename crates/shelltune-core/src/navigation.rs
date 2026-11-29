@@ -1,7 +1,7 @@
 use crate::apply::{read_reg_value, ApplyPlan, RegMutation, RegValueSnapshot};
 use crate::scanner::RegistryHive;
 use serde::{Deserialize, Serialize};
-use shelltune_interop::{resolve_mui_string, windows_version};
+use shelltune_interop::{expand_env_vars, resolve_mui_string, windows_version};
 use std::collections::HashSet;
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -212,6 +212,26 @@ fn is_clsid(s: &str) -> bool {
     s.len() == 38 && s.starts_with('{') && s.ends_with('}')
 }
 
+fn is_usable_display_name(s: &str) -> bool {
+    let trimmed = s.trim();
+    !trimmed.is_empty()
+        && trimmed != "."
+        && trimmed != ".."
+        && !is_clsid(trimmed)
+        && !trimmed.starts_with('@')
+}
+
+fn folder_name_from_target_path(raw: &str) -> Option<String> {
+    let expanded = expand_env_vars(raw.trim().trim_matches('"'));
+    let cleaned = expanded.trim().trim_end_matches(['\\', '/']);
+    let name = Path::new(cleaned).file_name()?.to_str()?.trim();
+    if is_usable_display_name(name) {
+        Some(name.to_string())
+    } else {
+        None
+    }
+}
+
 fn read_clsid_display_name(clsid: &str) -> Option<String> {
     for hive in [RegistryHive::Hkcu, RegistryHive::Hklm] {
         let path = format!(r"Software\Classes\CLSID\{clsid}");
@@ -220,14 +240,21 @@ fn read_clsid_display_name(clsid: &str) -> Option<String> {
         };
         if let Ok(raw) = key.get_value::<String, _>("LocalizedString") {
             let resolved = resolve_mui_string(&raw).trim().to_string();
-            if !resolved.is_empty() && !is_clsid(&resolved) && !resolved.starts_with('@') {
+            if is_usable_display_name(&resolved) {
                 return Some(resolved);
             }
         }
         if let Ok(raw) = key.get_value::<String, _>("") {
             let resolved = resolve_mui_string(&raw).trim().to_string();
-            if !resolved.is_empty() && !is_clsid(&resolved) && !resolved.starts_with('@') {
+            if is_usable_display_name(&resolved) {
                 return Some(resolved);
+            }
+        }
+        if let Ok(bag) = key.open_subkey_with_flags(r"Instance\InitPropertyBag", KEY_READ) {
+            if let Ok(target) = bag.get_value::<String, _>("TargetFolderPath") {
+                if let Some(name) = folder_name_from_target_path(&target) {
+                    return Some(name);
+                }
             }
         }
     }
@@ -248,10 +275,7 @@ fn resolve_dynamic_node_meta(
                 format!("{name} · Связь с телефоном"),
                 format!("{name} · Phone Link"),
             ),
-            None => (
-                "Мобильное устройство · Связь с телефоном".to_string(),
-                "Mobile Device · Phone Link".to_string(),
-            ),
+            None => ("Связь с телефоном".to_string(), "Phone Link".to_string()),
         };
         return (
             title_ru,
@@ -264,7 +288,7 @@ fn resolve_dynamic_node_meta(
     let title = clsid_name
         .or_else(|| {
             let head = raw_fb.split('!').next().unwrap_or(raw_fb).trim();
-            if !head.is_empty() && !is_clsid(head) {
+            if is_usable_display_name(head) {
                 Some(head.to_string())
             } else {
                 None
@@ -1629,5 +1653,21 @@ mod tests {
 
         assert!(state.nodes.iter().any(|n| n.id == "home"));
         assert!(state.nodes.iter().any(|n| n.id == "this_pc"));
+    }
+
+    #[test]
+    fn filters_dot_names_and_extracts_target_folder_name() {
+        assert!(!is_usable_display_name("."));
+        assert!(!is_usable_display_name(".."));
+        assert!(!is_usable_display_name("@shell32.dll,-1"));
+        assert!(is_usable_display_name("Galaxy S24"));
+        assert_eq!(
+            folder_name_from_target_path(r"C:\Users\User\CrossDevice\Galaxy S24\storage\"),
+            Some("storage".to_string())
+        );
+        assert_eq!(
+            folder_name_from_target_path(r"C:\Users\User\CrossDevice\Pixel 8"),
+            Some("Pixel 8".to_string())
+        );
     }
 }

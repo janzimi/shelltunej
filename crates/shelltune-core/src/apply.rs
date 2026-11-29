@@ -1,4 +1,6 @@
-use crate::scanner::{ContextMenuItem, DisableReason, ItemKind, RegistryHive};
+use crate::scanner::{
+    ContextMenuItem, DisableReason, ItemKind, OrphanBlockedEntry, RegistryHive,
+};
 use serde::{Deserialize, Serialize};
 use shelltune_interop::{local_timestamp, notify_shell_assoc_changed};
 use std::collections::BTreeMap;
@@ -432,6 +434,31 @@ pub fn build_toggle_mutations(item: &ContextMenuItem, enable: bool) -> (Vec<RegM
             }
             (muts, true)
         }
+    }
+}
+
+pub fn build_clean_orphaned_blocked_plan(
+    backups_dir: &Path,
+    entries: &[OrphanBlockedEntry],
+) -> ApplyPlan {
+    let mutations = entries
+        .iter()
+        .map(|entry| RegMutation {
+            hive: entry.hive,
+            subkey: BLOCKED_SUBKEY.to_string(),
+            value_name: entry.clsid.clone(),
+            target: RegValueSnapshot::Missing,
+            label: format!("Blocked CLSID {}", entry.clsid),
+        })
+        .collect();
+
+    let count = entries.len();
+    ApplyPlan {
+        summary_ru: format!("Очистка осиротевших Blocked CLSID ({count})"),
+        summary_en: format!("Clean orphaned Blocked CLSIDs ({count})"),
+        backups_dir: backups_dir.to_path_buf(),
+        mutations,
+        needs_explorer_restart: false,
     }
 }
 
