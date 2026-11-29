@@ -4,7 +4,8 @@ use serde::{Deserialize, Serialize};
 use shelltune_core::{
     apply_plan, build_clean_orphaned_blocked_plan, build_delete_custom_item_plan,
     build_nav_behavior_plan, build_nav_node_toggle_plan, build_navigation_factory_reset_plan,
-    build_rollback_plan, build_save_custom_item_plan, build_toggle_mutations, list_backups,
+    build_rollback_plan, build_save_custom_item_plan, build_toggle_mutations,
+    build_win11_classic_menu_plan, is_win11_classic_context_menu_enabled, list_backups,
     load_config, plan_requires_elevation, read_custom_item, reset_quick_access_cache, save_config,
     scan_context_menu, scan_navigation_pane, scan_orphaned_blocked_clsids, AppConfig, AppPaths,
     ApplyPlan, ApplyReport, BackupSnapshot, ContextMenuItem, ContextScope, CustomItemSpec,
@@ -109,6 +110,7 @@ struct InitialState {
     is_win11: bool,
     os_build: u32,
     is_elevated: bool,
+    win11_classic_menu: bool,
 }
 
 #[derive(Serialize)]
@@ -123,6 +125,7 @@ struct ContextScanPayload {
     scope: String,
     items: Vec<ContextItemDto>,
     orphaned_blocked: Vec<OrphanBlockedEntry>,
+    win11_classic_menu: bool,
 }
 
 #[derive(Deserialize)]
@@ -141,6 +144,16 @@ struct ApplyFinishedPayload {
     error: Option<String>,
     is_rollback: bool,
     applied_ids: Vec<String>,
+}
+
+#[derive(Serialize)]
+struct Win11ClassicMenuPayload {
+    ok: bool,
+    enabled: bool,
+    applied_count: usize,
+    backup_id: Option<String>,
+    needs_explorer_restart: bool,
+    error: Option<String>,
 }
 
 #[derive(Serialize)]
@@ -206,6 +219,7 @@ enum IpcMessage {
     SaveConfig { config: AppConfig },
     ScanContext { scope: String },
     ApplyChanges { requests: Vec<ToggleRequest> },
+    ToggleWin11ClassicMenu { enable: bool },
     CleanOrphanedBlocked,
     PickFile {
         request_id: String,
@@ -244,6 +258,7 @@ enum AppEvent {
     ShowFallback,
     ContextScanned(ContextScanPayload),
     ApplyFinished(ApplyFinishedPayload),
+    Win11ClassicMenuToggled(Win11ClassicMenuPayload),
     FilePicked(FilePickedPayload),
     IconPreviewed(IconPreviewPayload),
     CustomItemLoaded(CustomItemLoadedPayload),
@@ -451,6 +466,7 @@ fn main() {
     let paths = AppPaths::resolve();
     let config = load_config(&paths);
     let win_info = windows_version();
+    let is_win11 = win_info.is_win11;
     let elevated = is_elevated();
 
     let initial_state = InitialState {
@@ -459,9 +475,10 @@ fn main() {
         config_path: paths.config_file.to_string_lossy().into_owned(),
         backups_dir: paths.backups_dir.to_string_lossy().into_owned(),
         is_portable: paths.is_portable,
-        is_win11: win_info.is_win11,
+        is_win11,
         os_build: win_info.build,
         is_elevated: elevated,
+        win11_classic_menu: is_win11 && is_win11_classic_context_menu_enabled(),
     };
 
     let html = build_html(&initial_state);
@@ -565,6 +582,13 @@ fn main() {
                 let js = format!("window.__onApplyFinished({})", json_for_js(&payload));
                 let _ = state.webview.evaluate_script(&js);
             }
+            Event::UserEvent(AppEvent::Win11ClassicMenuToggled(payload)) => {
+                let js = format!(
+                    "window.__onWin11ClassicMenuToggled && window.__onWin11ClassicMenuToggled({})",
+                    json_for_js(&payload)
+                );
+                let _ = state.webview.evaluate_script(&js);
+            }
             Event::UserEvent(AppEvent::FilePicked(payload)) => {
                 let js = format!(
                     "window.__onFilePicked && window.__onFilePicked({})",
@@ -656,6 +680,8 @@ fn main() {
                         let scope_id = parsed.id();
                         let scanned = scan_context_menu(&parsed);
                         let orphaned_blocked = scan_orphaned_blocked_clsids();
+                        let win11_classic_menu =
+                            is_win11 && is_win11_classic_context_menu_enabled();
                         {
                             let mut cache = scan_cache.lock().unwrap();
                             for item in &scanned {
@@ -680,6 +706,7 @@ fn main() {
                                 scope: scope_id,
                                 items,
                                 orphaned_blocked,
+                                win11_classic_menu,
                             },
                         ));
                     });
@@ -759,6 +786,25 @@ fn main() {
                                 error: report.error,
                                 is_rollback: false,
                                 applied_ids,
+                            },
+                        ));
+                    });
+                }
+                IpcMessage::ToggleWin11ClassicMenu { enable } => {
+                    let win11_proxy = proxy.clone();
+                    let backups_dir = paths.backups_dir.clone();
+                    std::thread::spawn(move || {
+                        let plan = build_win11_classic_menu_plan(&backups_dir, enable);
+                        let (report, _) = execute_plan(plan, elevated);
+                        let actual_enabled = is_win11 && is_win11_classic_context_menu_enabled();
+                        let _ = win11_proxy.send_event(AppEvent::Win11ClassicMenuToggled(
+                            Win11ClassicMenuPayload {
+                                ok: report.ok,
+                                enabled: actual_enabled,
+                                applied_count: report.applied_count,
+                                backup_id: report.backup_id,
+                                needs_explorer_restart: report.needs_explorer_restart,
+                                error: report.error,
                             },
                         ));
                     });

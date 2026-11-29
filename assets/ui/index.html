@@ -114,6 +114,17 @@
               </button>
             </div>
 
+            <div class="win11-classic-bar" id="win11-classic-bar" hidden>
+              <div class="win11-classic-text">
+                <span class="win11-classic-title" data-i18n="win11ClassicTitle"></span>
+                <span class="win11-classic-desc" data-i18n="win11ClassicDesc"></span>
+              </div>
+              <label class="switch">
+                <input type="checkbox" id="win11-classic-toggle" />
+                <span class="track"><span class="thumb"></span></span>
+              </label>
+            </div>
+
             <div class="pane-scroll" id="ctx-list"></div>
           </div>
 
@@ -390,6 +401,15 @@
                 <span class="track"><span class="thumb"></span></span>
               </label>
             </div>
+          </div>
+
+          <div class="custom-win11-note" id="custom-win11-note" hidden>
+            <svg viewBox="0 0 24 24">
+              <circle cx="12" cy="12" r="10" />
+              <line x1="12" y1="16" x2="12" y2="12" />
+              <line x1="12" y1="8" x2="12.01" y2="8" />
+            </svg>
+            <span data-i18n="customWin11Note"></span>
           </div>
 
           <div class="form-error" id="custom-form-error" hidden></div>

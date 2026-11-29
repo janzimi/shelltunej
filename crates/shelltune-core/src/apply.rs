@@ -14,6 +14,8 @@ use winreg::{RegKey, RegValue};
 
 const BLOCKED_SUBKEY: &str =
     r"Software\Microsoft\Windows\CurrentVersion\Shell Extensions\Blocked";
+const WIN11_CLASSIC_MENU_INPROC_SUBKEY: &str =
+    r"Software\Classes\CLSID\{86ca1aa0-34aa-4e8b-a509-50c905bae2a2}\InprocServer32";
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "type", content = "data", rename_all = "snake_case")]
@@ -187,7 +189,7 @@ fn is_hkcu_clsid_subkey(hive: RegistryHive, subkey: &str) -> bool {
     hive == RegistryHive::Hkcu
         && subkey
             .to_ascii_lowercase()
-            .starts_with(r"software\classes\clsid\")
+            .starts_with(r"software\classes\clsid\{")
 }
 
 fn is_hkcu_custom_subkey(hive: RegistryHive, subkey: &str) -> bool {
@@ -196,6 +198,10 @@ fn is_hkcu_custom_subkey(hive: RegistryHive, subkey: &str) -> bool {
     }
     let lower = subkey.to_ascii_lowercase();
     lower.starts_with(r"software\classes\") && lower.contains(r"\shell\shelltunej_")
+}
+
+fn is_removable_hkcu_subkey(hive: RegistryHive, subkey: &str) -> bool {
+    is_hkcu_clsid_subkey(hive, subkey) || is_hkcu_custom_subkey(hive, subkey)
 }
 
 fn cleanup_empty_hkcu_clsid_key(subkey: &str) -> bool {
@@ -407,18 +413,18 @@ fn is_covered_by_roots(
     })
 }
 
-fn collect_new_custom_roots(entries: &[BackupEntry]) -> Vec<(RegistryHive, String)> {
+fn collect_new_removable_roots(entries: &[BackupEntry]) -> Vec<(RegistryHive, String)> {
     let mut missing_keys: Vec<(RegistryHive, String)> = Vec::new();
 
     for entry in entries {
         if entry.after == RegValueSnapshot::Missing
-            || !is_hkcu_custom_subkey(entry.hive, &entry.subkey)
+            || !is_removable_hkcu_subkey(entry.hive, &entry.subkey)
         {
             continue;
         }
         let mut current = entry.subkey.clone();
         loop {
-            if !is_hkcu_custom_subkey(entry.hive, &current) {
+            if !is_removable_hkcu_subkey(entry.hive, &current) {
                 break;
             }
             if !subkey_exists(entry.hive, &current) {
@@ -454,11 +460,11 @@ fn collect_new_custom_roots(entries: &[BackupEntry]) -> Vec<(RegistryHive, Strin
 
 fn render_reg_file_utf16le(
     entries: &[BackupEntry],
-    new_custom_roots: &[(RegistryHive, String)],
+    new_removable_roots: &[(RegistryHive, String)],
 ) -> Vec<u8> {
     let mut grouped: BTreeMap<(String, String), Vec<&BackupEntry>> = BTreeMap::new();
     for entry in entries {
-        if is_covered_by_roots(entry.hive, &entry.subkey, new_custom_roots) {
+        if is_covered_by_roots(entry.hive, &entry.subkey, new_removable_roots) {
             continue;
         }
         grouped
@@ -468,7 +474,7 @@ fn render_reg_file_utf16le(
     }
 
     let mut text = String::from("Windows Registry Editor Version 5.00\r\n\r\n");
-    for (hive, root) in new_custom_roots {
+    for (hive, root) in new_removable_roots {
         text.push_str(&format!("[-{}\\{root}]\r\n\r\n", hive_full_name(*hive)));
     }
     for ((hive_name, subkey), group) in grouped {
@@ -580,6 +586,55 @@ pub fn build_clean_orphaned_blocked_plan(
     }
 }
 
+fn is_classic_menu_enabled_at(subkey: &str) -> bool {
+    if !subkey_exists(RegistryHive::Hkcu, subkey) {
+        return false;
+    }
+    match read_reg_value(RegistryHive::Hkcu, subkey, "") {
+        RegValueSnapshot::Missing => true,
+        RegValueSnapshot::String(s) | RegValueSnapshot::ExpandString(s) => s.trim().is_empty(),
+        _ => false,
+    }
+}
+
+pub fn is_win11_classic_context_menu_enabled() -> bool {
+    is_classic_menu_enabled_at(WIN11_CLASSIC_MENU_INPROC_SUBKEY)
+}
+
+fn build_classic_menu_plan_at(backups_dir: &Path, subkey: &str, enable: bool) -> ApplyPlan {
+    let (target, summary_ru, summary_en) = if enable {
+        (
+            RegValueSnapshot::String(String::new()),
+            "Включение классического контекстного меню Windows 11".to_string(),
+            "Enable Windows 11 classic context menu".to_string(),
+        )
+    } else {
+        (
+            RegValueSnapshot::Missing,
+            "Возврат современного контекстного меню Windows 11".to_string(),
+            "Restore Windows 11 modern context menu".to_string(),
+        )
+    };
+
+    ApplyPlan {
+        summary_ru,
+        summary_en,
+        backups_dir: backups_dir.to_path_buf(),
+        mutations: vec![RegMutation {
+            hive: RegistryHive::Hkcu,
+            subkey: subkey.to_string(),
+            value_name: String::new(),
+            target,
+            label: "Windows 11 Classic Context Menu".to_string(),
+        }],
+        needs_explorer_restart: true,
+    }
+}
+
+pub fn build_win11_classic_menu_plan(backups_dir: &Path, enable: bool) -> ApplyPlan {
+    build_classic_menu_plan_at(backups_dir, WIN11_CLASSIC_MENU_INPROC_SUBKEY, enable)
+}
+
 fn is_protected_policy_subkey(subkey: &str) -> bool {
     let lower = subkey.to_ascii_lowercase();
     lower == r"software\policies"
@@ -666,8 +721,8 @@ pub fn apply_plan(plan: &ApplyPlan) -> ApplyReport {
         entries: entries.clone(),
     };
 
-    let new_custom_roots = collect_new_custom_roots(&entries);
-    let reg_bytes = render_reg_file_utf16le(&entries, &new_custom_roots);
+    let new_removable_roots = collect_new_removable_roots(&entries);
+    let reg_bytes = render_reg_file_utf16le(&entries, &new_removable_roots);
     if let Err(e) = fs::write(&reg_path, reg_bytes) {
         return ApplyReport {
             ok: false,
@@ -915,6 +970,63 @@ mod tests {
         assert!(subkey_exists(RegistryHive::Hkcu, &format!(r"{test_root}\shell")));
 
         let _ = hkcu.delete_subkey_all(test_root);
+        let _ = fs::remove_dir_all(&temp_dir);
+    }
+
+    #[test]
+    fn toggles_win11_classic_menu_clsid_with_clean_reg_and_empty_key_cleanup() {
+        let test_clsid = r"Software\Classes\CLSID\{00000000-0000-0000-0000-5348544A5453}";
+        let test_inproc = format!(r"{test_clsid}\InprocServer32");
+        let temp_dir = std::env::temp_dir().join("shelltunej_test_win11_classic_menu");
+
+        let hkcu = RegKey::predef(HKEY_CURRENT_USER);
+        let _ = hkcu.delete_subkey_all(test_clsid);
+        let _ = fs::remove_dir_all(&temp_dir);
+
+        assert!(!is_classic_menu_enabled_at(&test_inproc));
+
+        let enable_plan = build_classic_menu_plan_at(&temp_dir, &test_inproc, true);
+        assert!(!plan_requires_elevation(&enable_plan.mutations));
+        let enable_rep = apply_plan(&enable_plan);
+        assert!(enable_rep.ok, "enable failed: {:?}", enable_rep.error);
+        assert!(enable_rep.needs_explorer_restart);
+        assert!(is_classic_menu_enabled_at(&test_inproc));
+
+        let enable_backup_id = enable_rep.backup_id.expect("expected enable backup id");
+        let reg_bytes = fs::read(temp_dir.join(format!("{enable_backup_id}.reg"))).unwrap();
+        let reg_text = decode_utf16_bytes(&reg_bytes[2..]);
+        assert!(reg_text.contains(&format!("[-HKEY_CURRENT_USER\\{test_clsid}]")));
+
+        let disable_plan = build_classic_menu_plan_at(&temp_dir, &test_inproc, false);
+        let disable_rep = apply_plan(&disable_plan);
+        assert!(disable_rep.ok, "disable failed: {:?}", disable_rep.error);
+        assert!(disable_rep.needs_explorer_restart);
+        assert!(!is_classic_menu_enabled_at(&test_inproc));
+        assert!(!subkey_exists(RegistryHive::Hkcu, &test_inproc));
+        assert!(!subkey_exists(RegistryHive::Hkcu, test_clsid));
+
+        let disable_backup_id = disable_rep.backup_id.expect("expected disable backup id");
+        let rb_disable = build_rollback_plan(&temp_dir, &disable_backup_id).unwrap();
+        assert!(rb_disable.needs_explorer_restart);
+        let rb_disable_rep = apply_plan(&rb_disable);
+        assert!(rb_disable_rep.ok);
+        assert!(is_classic_menu_enabled_at(&test_inproc));
+
+        let rb_enable = build_rollback_plan(&temp_dir, &enable_backup_id).unwrap();
+        let rb_enable_rep = apply_plan(&rb_enable);
+        assert!(rb_enable_rep.ok);
+        assert!(!subkey_exists(RegistryHive::Hkcu, test_clsid));
+
+        let _ = hkcu.create_subkey(&test_inproc).unwrap();
+        assert!(is_classic_menu_enabled_at(&test_inproc));
+        let empty_cleanup_rep =
+            apply_plan(&build_classic_menu_plan_at(&temp_dir, &test_inproc, false));
+        assert!(empty_cleanup_rep.ok);
+        assert_eq!(empty_cleanup_rep.applied_count, 1);
+        assert!(empty_cleanup_rep.needs_explorer_restart);
+        assert!(!subkey_exists(RegistryHive::Hkcu, test_clsid));
+
+        let _ = hkcu.delete_subkey_all(test_clsid);
         let _ = fs::remove_dir_all(&temp_dir);
     }
 }

@@ -30,6 +30,12 @@ const I18N = {
     searchPlaceholder: "Поиск по названию, пути или CLSID...",
     refresh: "Обновить список",
     addCustom: "Добавить",
+    win11ClassicTitle: "Классическое контекстное меню Windows 11",
+    win11ClassicDesc: "Открывать полное меню сразу по ПКМ (без «Показать дополнительные параметры») · HKCU",
+    win11ClassicEnabled: "Классическое меню включено · перезапустите Проводник",
+    win11ClassicDisabled: "Современное меню возвращено · перезапустите Проводник",
+    customWin11Note: "В современном меню Windows 11 статические команды отображаются внутри «Показать дополнительные параметры». Чтобы видеть их сразу по первому ПКМ, включите классическое меню.",
+    previewWin11Classic: "Win 11 · Классика",
     customBadge: "Свой",
     editCustomTitle: "Редактировать",
     deleteCustomTitle: "Удалить",
@@ -231,6 +237,12 @@ const I18N = {
     searchPlaceholder: "Search by title, path, or CLSID...",
     refresh: "Refresh list",
     addCustom: "Add",
+    win11ClassicTitle: "Windows 11 Classic Context Menu",
+    win11ClassicDesc: "Open the full menu directly on right-click (skip \"Show more options\") · HKCU",
+    win11ClassicEnabled: "Classic menu enabled · restart Explorer",
+    win11ClassicDisabled: "Modern menu restored · restart Explorer",
+    customWin11Note: "In Windows 11's modern menu, static commands appear under \"Show more options\". Enable the classic context menu to show them directly on right-click.",
+    previewWin11Classic: "Win 11 · Classic",
     customBadge: "Custom",
     editCustomTitle: "Edit",
     deleteCustomTitle: "Delete",
@@ -473,6 +485,8 @@ const ctxStats = document.getElementById("ctx-stats");
 const ctxList = document.getElementById("ctx-list");
 const btnAddCustom = document.getElementById("btn-add-custom");
 const btnRefreshCtx = document.getElementById("btn-refresh-ctx");
+const win11ClassicBar = document.getElementById("win11-classic-bar");
+const win11ClassicToggle = document.getElementById("win11-classic-toggle");
 const btnShiftPreview = document.getElementById("btn-shift-preview");
 const mockMenu = document.getElementById("mock-menu");
 const previewOsBadge = document.getElementById("preview-os-badge");
@@ -532,6 +546,7 @@ const customSubList = document.getElementById("custom-sub-list");
 const customPosButtons = [...document.querySelectorAll("#custom-pos-seg button")];
 const customPosThumb = document.getElementById("custom-pos-thumb");
 const customExtendedCheck = document.getElementById("custom-extended");
+const customWin11Note = document.getElementById("custom-win11-note");
 const customFormError = document.getElementById("custom-form-error");
 const btnCustomCancel = document.getElementById("btn-custom-cancel");
 const btnCustomSave = document.getElementById("btn-custom-save");
@@ -555,6 +570,8 @@ let isCleaningOrphans = false;
 let isNavBusy = false;
 let isRestartingExplorer = false;
 let needsExplorerRestart = false;
+let win11ClassicMenu = Boolean(STATE.win11_classic_menu);
+let isTogglingWin11Classic = false;
 let toastTimer = null;
 
 let currentItems = [];
@@ -605,7 +622,18 @@ function tr() {
 function resolvedPreviewWin11() {
   if (config.preview_style === "win11") return true;
   if (config.preview_style === "win10") return false;
-  return Boolean(STATE.is_win11);
+  return Boolean(STATE.is_win11) && !win11ClassicMenu;
+}
+
+function renderWin11ClassicBar() {
+  if (!win11ClassicBar || !win11ClassicToggle) return;
+  win11ClassicBar.hidden = !STATE.is_win11;
+  win11ClassicBar.classList.toggle("busy-item", isTogglingWin11Classic);
+  win11ClassicToggle.checked = win11ClassicMenu;
+  win11ClassicToggle.disabled = isTogglingWin11Classic;
+  if (customWin11Note) {
+    customWin11Note.hidden = !(STATE.is_win11 && !win11ClassicMenu);
+  }
 }
 
 function showToast(text, isError = false) {
@@ -933,6 +961,9 @@ function openCustomModal(spec) {
   customArgsInput.value = customDraft.arguments;
   customArgsInput.placeholder = t.customArgsPlaceholder;
   customExtendedCheck.checked = customDraft.extended;
+  if (customWin11Note) {
+    customWin11Note.hidden = !(STATE.is_win11 && !win11ClassicMenu);
+  }
   setSegmented(customPosButtons, customPosThumb, customDraft.position, "pos");
   btnCustomSave.disabled = false;
   btnCustomSave.textContent = t.save;
@@ -1158,7 +1189,11 @@ function renderPreview() {
   const t = tr();
   const win11 = resolvedPreviewWin11();
   mockMenu.classList.toggle("win10", !win11);
-  previewOsBadge.textContent = win11 ? "Windows 11" : "Windows 10";
+  previewOsBadge.textContent = win11
+    ? "Windows 11"
+    : (config.preview_style === "auto" && STATE.is_win11 && win11ClassicMenu)
+      ? t.previewWin11Classic
+      : "Windows 10";
   previewNote.textContent = t.previewNote;
   btnShiftPreview.classList.toggle("active", shiftPreview);
 
@@ -1217,15 +1252,22 @@ function renderPreview() {
       classicItems.forEach(pushMenuItem);
     }
   } else {
-    sortPreviewByPosition(visibleItems).forEach(pushMenuItem);
-    parts.push('<div class="mock-sep"></div>');
-    const tail = isObjectScope ? t.mockProperties : t.mockRefresh;
-    parts.push(`
-      <div class="mock-item muted">
-        <span class="mock-item-icon"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/></svg></span>
-        <span class="mock-item-label">${escapeHtml(tail)}</span>
-      </div>
-    `);
+    const previewItems = activeScope === "win11_all"
+      ? visibleItems
+      : visibleItems.filter((i) => i.kind !== "win11_command");
+    if (previewItems.length === 0) {
+      parts.push(`<div class="mock-item muted"><span class="mock-item-label">${escapeHtml(t.previewEmpty)}</span></div>`);
+    } else {
+      sortPreviewByPosition(previewItems).forEach(pushMenuItem);
+      parts.push('<div class="mock-sep"></div>');
+      const tail = isObjectScope ? t.mockProperties : t.mockRefresh;
+      parts.push(`
+        <div class="mock-item muted">
+          <span class="mock-item-icon"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/></svg></span>
+          <span class="mock-item-label">${escapeHtml(tail)}</span>
+        </div>
+      `);
+    }
   }
 
   mockMenu.innerHTML = parts.join("");
@@ -1919,7 +1961,36 @@ window.__onContextItems = (payload) => {
   isScanning = false;
   currentItems = Array.isArray(payload.items) ? payload.items : [];
   orphanedBlocked = Array.isArray(payload.orphaned_blocked) ? payload.orphaned_blocked : [];
+  if (!isTogglingWin11Classic && typeof payload.win11_classic_menu === "boolean") {
+    win11ClassicMenu = payload.win11_classic_menu;
+    renderWin11ClassicBar();
+  }
   renderContextList();
+};
+
+window.__onWin11ClassicMenuToggled = (res) => {
+  const t = tr();
+  isTogglingWin11Classic = false;
+  if (typeof res.enabled === "boolean") {
+    win11ClassicMenu = res.enabled;
+  }
+  renderWin11ClassicBar();
+  renderPreview();
+
+  if (!res.ok) {
+    showToast(res.error || t.applyError, true);
+    return;
+  }
+
+  if (res.needs_explorer_restart) {
+    needsExplorerRestart = true;
+    renderActionBar();
+  }
+
+  if (res.applied_count > 0) {
+    showToast(win11ClassicMenu ? t.win11ClassicEnabled : t.win11ClassicDisabled);
+  }
+  post({ type: "list_backups" });
 };
 
 window.__onFilePicked = (payload) => {
@@ -2185,6 +2256,7 @@ function applyUI() {
   }
 
   showCritical.checked = config.show_critical_items;
+  renderWin11ClassicBar();
   renderContextList();
   renderNavigation();
   renderBackups();
@@ -2267,6 +2339,17 @@ extInput.addEventListener("keydown", (e) => {
 ctxSearch.addEventListener("input", renderContextList);
 btnRefreshCtx.addEventListener("click", () => requestScan(activeScope));
 btnAddCustom.addEventListener("click", () => openCustomModal({ scope: activeScope }));
+
+if (win11ClassicToggle) {
+  win11ClassicToggle.addEventListener("change", () => {
+    if (isTogglingWin11Classic) return;
+    const nextEnable = win11ClassicToggle.checked;
+    isTogglingWin11Classic = true;
+    win11ClassicBar.classList.add("busy-item");
+    win11ClassicToggle.disabled = true;
+    post({ type: "toggle_win11_classic_menu", enable: nextEnable });
+  });
+}
 
 btnShiftPreview.addEventListener("click", () => {
   shiftPreview = !shiftPreview;

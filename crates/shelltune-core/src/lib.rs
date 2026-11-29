@@ -9,8 +9,9 @@ pub mod win11;
 
 pub use apply::{
     apply_plan, build_clean_orphaned_blocked_plan, build_rollback_plan, build_toggle_mutations,
-    list_backups, plan_requires_elevation, read_reg_value, ApplyPlan, ApplyReport, BackupEntry,
-    BackupSnapshot, RegMutation, RegValueSnapshot,
+    build_win11_classic_menu_plan, is_win11_classic_context_menu_enabled, list_backups,
+    plan_requires_elevation, read_reg_value, ApplyPlan, ApplyReport, BackupEntry, BackupSnapshot,
+    RegMutation, RegValueSnapshot,
 };
 pub use config::{load_config, save_config, AppConfig, AppPaths};
 pub use custom::{

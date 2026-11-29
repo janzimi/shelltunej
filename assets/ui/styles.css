@@ -1299,3 +1299,59 @@ html, body {
   line-height: 1.35;
 }
 .form-error[hidden] { display: none; }
+
+.win11-classic-bar {
+  flex-shrink: 0;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 7px 11px;
+  border-radius: 11px;
+  background: var(--card);
+  border: 1px solid var(--hairline);
+}
+.win11-classic-bar[hidden] { display: none; }
+.win11-classic-bar.busy-item { opacity: 0.6; pointer-events: none; }
+.win11-classic-text {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+}
+.win11-classic-title {
+  font-size: 12.5px;
+  font-weight: 600;
+  color: var(--text);
+}
+.win11-classic-desc {
+  font-size: 11px;
+  color: var(--text-2);
+  line-height: 1.3;
+}
+
+.custom-win11-note {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  padding: 7px 10px;
+  border-radius: 9px;
+  background: var(--accent-soft);
+  border: 1px solid var(--accent-border);
+  font-size: 11px;
+  line-height: 1.38;
+  color: var(--text-2);
+}
+.custom-win11-note[hidden] { display: none; }
+.custom-win11-note svg {
+  width: 15px;
+  height: 15px;
+  flex-shrink: 0;
+  margin-top: 1px;
+  fill: none;
+  stroke: var(--accent);
+  stroke-width: 2;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
