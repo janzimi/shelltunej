@@ -2,7 +2,7 @@ use crate::scanner::{
     ContextMenuItem, DisableReason, ItemKind, OrphanBlockedEntry, RegistryHive,
 };
 use serde::{Deserialize, Serialize};
-use shelltune_interop::{local_timestamp, notify_shell_assoc_changed};
+use shelltune_interop::{expand_env_vars, local_timestamp, notify_shell_assoc_changed};
 use std::collections::BTreeMap;
 use std::fs;
 use std::io::ErrorKind;
@@ -16,6 +16,15 @@ const BLOCKED_SUBKEY: &str =
     r"Software\Microsoft\Windows\CurrentVersion\Shell Extensions\Blocked";
 const WIN11_CLASSIC_MENU_INPROC_SUBKEY: &str =
     r"Software\Classes\CLSID\{86ca1aa0-34aa-4e8b-a509-50c905bae2a2}\InprocServer32";
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Win11ClassicMenuStatus {
+    pub enabled: bool,
+    pub blocked_by_external: bool,
+    pub external_handler_name: Option<String>,
+    pub external_handler_path: Option<String>,
+    pub external_handler_hive: Option<RegistryHive>,
+}
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "type", content = "data", rename_all = "snake_case")]
@@ -131,8 +140,8 @@ fn decode_utf16_bytes(bytes: &[u8]) -> String {
         .chunks_exact(2)
         .map(|c| u16::from_le_bytes([c[0], c[1]]))
         .collect();
-    while units.last() == Some(&0) {
-        units.pop();
+    if let Some(pos) = units.iter().position(|&c| c == 0) {
+        units.truncate(pos);
     }
     String::from_utf16_lossy(&units)
 }
@@ -265,6 +274,26 @@ fn cleanup_empty_hkcu_custom_key(subkey: &str) -> bool {
     removed
 }
 
+fn cleanup_empty_target_keys(mutations: &[RegMutation]) -> usize {
+    let mut cleaned = 0usize;
+    for m in mutations {
+        if m.target != RegValueSnapshot::Missing {
+            continue;
+        }
+        if read_reg_value(m.hive, &m.subkey, &m.value_name) != RegValueSnapshot::Missing {
+            continue;
+        }
+        if is_hkcu_clsid_subkey(m.hive, &m.subkey) && cleanup_empty_hkcu_clsid_key(&m.subkey) {
+            cleaned += 1;
+        } else if is_hkcu_custom_subkey(m.hive, &m.subkey)
+            && cleanup_empty_hkcu_custom_key(&m.subkey)
+        {
+            cleaned += 1;
+        }
+    }
+    cleaned
+}
+
 fn write_reg_value(
     hive: RegistryHive,
     subkey: &str,
@@ -380,7 +409,14 @@ fn format_reg_line(value_name: &str, value: &RegValueSnapshot) -> String {
 
     match value {
         RegValueSnapshot::Missing => format!("{lhs}=-"),
-        RegValueSnapshot::String(s) => format!("{lhs}=\"{}\"", escape_reg_string(s)),
+        RegValueSnapshot::String(s) => {
+            if s.contains(['\r', '\n', '\0']) {
+                let bytes = encode_utf16_nul_bytes(s);
+                format!("{lhs}=hex(1):{}", format_hex_bytes(&bytes))
+            } else {
+                format!("{lhs}=\"{}\"", escape_reg_string(s))
+            }
+        }
         RegValueSnapshot::ExpandString(s) => {
             let bytes = encode_utf16_nul_bytes(s);
             format!("{lhs}=hex(2):{}", format_hex_bytes(&bytes))
@@ -538,7 +574,10 @@ pub fn build_toggle_mutations(item: &ContextMenuItem, enable: bool) -> (Vec<RegM
                     target: RegValueSnapshot::Missing,
                     label: item.title.clone(),
                 });
-                if item.disable_reason == DisableReason::BlockedHklm {
+                if item.disable_reason == DisableReason::BlockedHklm
+                    || read_reg_value(RegistryHive::Hklm, BLOCKED_SUBKEY, clsid)
+                        != RegValueSnapshot::Missing
+                {
                     muts.push(RegMutation {
                         hive: RegistryHive::Hklm,
                         subkey: BLOCKED_SUBKEY.to_string(),
@@ -586,22 +625,153 @@ pub fn build_clean_orphaned_blocked_plan(
     }
 }
 
-fn is_classic_menu_enabled_at(subkey: &str) -> bool {
-    if !subkey_exists(RegistryHive::Hkcu, subkey) {
-        return false;
+#[derive(Debug, Clone, PartialEq, Eq)]
+enum InprocState {
+    Absent,
+    Empty,
+    Handler(String),
+}
+
+fn is_builtin_win11_handler(raw_path: &str) -> bool {
+    raw_path
+        .trim()
+        .trim_matches('"')
+        .to_ascii_lowercase()
+        .ends_with("windows.ui.fileexplorer.dll")
+}
+
+fn detect_external_handler_name(raw_path: &str) -> String {
+    let expanded = expand_env_vars(raw_path.trim().trim_matches('"'));
+    let clean = expanded.trim().trim_matches('"');
+    let lower = clean.to_ascii_lowercase();
+    if lower.contains("nilesoft") {
+        return "Nilesoft Shell".to_string();
     }
-    match read_reg_value(RegistryHive::Hkcu, subkey, "") {
-        RegValueSnapshot::Missing => true,
-        RegValueSnapshot::String(s) | RegValueSnapshot::ExpandString(s) => s.trim().is_empty(),
-        _ => false,
+    if lower.contains("explorerpatcher")
+        || lower.contains("ep_gui")
+        || lower.contains("ep_taskbar")
+    {
+        return "ExplorerPatcher".to_string();
     }
+    if lower.contains("startallback") || lower.contains("startisback") {
+        return "StartAllBack".to_string();
+    }
+    Path::new(clean)
+        .file_name()
+        .and_then(|s| s.to_str())
+        .filter(|s| !s.is_empty())
+        .unwrap_or(clean)
+        .to_string()
+}
+
+fn read_inproc_state(hive: RegistryHive, subkey: &str) -> InprocState {
+    if !subkey_exists(hive, subkey) {
+        return InprocState::Absent;
+    }
+    match read_reg_value(hive, subkey, "") {
+        RegValueSnapshot::Missing => InprocState::Empty,
+        RegValueSnapshot::String(s) | RegValueSnapshot::ExpandString(s) => {
+            let trimmed = s.trim().trim_matches('"');
+            if trimmed.is_empty() {
+                InprocState::Empty
+            } else if is_builtin_win11_handler(trimmed) {
+                InprocState::Absent
+            } else {
+                InprocState::Handler(trimmed.to_string())
+            }
+        }
+        _ => InprocState::Absent,
+    }
+}
+
+fn detect_classic_menu_status_at(hkcu_subkey: &str, hklm_subkey: &str) -> Win11ClassicMenuStatus {
+    let hkcu_state = read_inproc_state(RegistryHive::Hkcu, hkcu_subkey);
+    let hklm_state = read_inproc_state(RegistryHive::Hklm, hklm_subkey);
+
+    match hkcu_state {
+        InprocState::Handler(path) => Win11ClassicMenuStatus {
+            enabled: false,
+            blocked_by_external: true,
+            external_handler_name: Some(detect_external_handler_name(&path)),
+            external_handler_path: Some(path),
+            external_handler_hive: Some(RegistryHive::Hkcu),
+        },
+        InprocState::Empty => match hklm_state {
+            InprocState::Handler(path) => Win11ClassicMenuStatus {
+                enabled: true,
+                blocked_by_external: false,
+                external_handler_name: Some(detect_external_handler_name(&path)),
+                external_handler_path: Some(path),
+                external_handler_hive: Some(RegistryHive::Hklm),
+            },
+            _ => Win11ClassicMenuStatus {
+                enabled: true,
+                blocked_by_external: false,
+                external_handler_name: None,
+                external_handler_path: None,
+                external_handler_hive: None,
+            },
+        },
+        InprocState::Absent => match hklm_state {
+            InprocState::Handler(path) => Win11ClassicMenuStatus {
+                enabled: false,
+                blocked_by_external: true,
+                external_handler_name: Some(detect_external_handler_name(&path)),
+                external_handler_path: Some(path),
+                external_handler_hive: Some(RegistryHive::Hklm),
+            },
+            InprocState::Empty => Win11ClassicMenuStatus {
+                enabled: true,
+                blocked_by_external: true,
+                external_handler_name: None,
+                external_handler_path: None,
+                external_handler_hive: Some(RegistryHive::Hklm),
+            },
+            InprocState::Absent => Win11ClassicMenuStatus {
+                enabled: false,
+                blocked_by_external: false,
+                external_handler_name: None,
+                external_handler_path: None,
+                external_handler_hive: None,
+            },
+        },
+    }
+}
+
+pub fn win11_classic_menu_status() -> Win11ClassicMenuStatus {
+    detect_classic_menu_status_at(
+        WIN11_CLASSIC_MENU_INPROC_SUBKEY,
+        WIN11_CLASSIC_MENU_INPROC_SUBKEY,
+    )
 }
 
 pub fn is_win11_classic_context_menu_enabled() -> bool {
-    is_classic_menu_enabled_at(WIN11_CLASSIC_MENU_INPROC_SUBKEY)
+    win11_classic_menu_status().enabled
 }
 
-fn build_classic_menu_plan_at(backups_dir: &Path, subkey: &str, enable: bool) -> ApplyPlan {
+fn build_classic_menu_plan_at(
+    backups_dir: &Path,
+    hkcu_subkey: &str,
+    hklm_subkey: &str,
+    enable: bool,
+) -> Result<ApplyPlan, String> {
+    let status = detect_classic_menu_status_at(hkcu_subkey, hklm_subkey);
+    if status.blocked_by_external {
+        let hive = match status.external_handler_hive {
+            Some(RegistryHive::Hklm) => "HKLM",
+            _ => "HKCU",
+        };
+        if let Some(path) = status.external_handler_path {
+            let name = status.external_handler_name.unwrap_or_else(|| path.clone());
+            return Err(format!(
+                "CLSID {{86ca1aa0-34aa-4e8b-a509-50c905bae2a2}} is managed by {name} ({hive}: {path}); toggle blocked to avoid breaking it"
+            ));
+        }
+        return Err(format!(
+            "Windows 11 classic context menu is enforced in {hive} and cannot be toggled from HKCU"
+        ));
+    }
+
     let (target, summary_ru, summary_en) = if enable {
         (
             RegValueSnapshot::String(String::new()),
@@ -616,23 +786,28 @@ fn build_classic_menu_plan_at(backups_dir: &Path, subkey: &str, enable: bool) ->
         )
     };
 
-    ApplyPlan {
+    Ok(ApplyPlan {
         summary_ru,
         summary_en,
         backups_dir: backups_dir.to_path_buf(),
         mutations: vec![RegMutation {
             hive: RegistryHive::Hkcu,
-            subkey: subkey.to_string(),
+            subkey: hkcu_subkey.to_string(),
             value_name: String::new(),
             target,
             label: "Windows 11 Classic Context Menu".to_string(),
         }],
         needs_explorer_restart: true,
-    }
+    })
 }
 
-pub fn build_win11_classic_menu_plan(backups_dir: &Path, enable: bool) -> ApplyPlan {
-    build_classic_menu_plan_at(backups_dir, WIN11_CLASSIC_MENU_INPROC_SUBKEY, enable)
+pub fn build_win11_classic_menu_plan(backups_dir: &Path, enable: bool) -> Result<ApplyPlan, String> {
+    build_classic_menu_plan_at(
+        backups_dir,
+        WIN11_CLASSIC_MENU_INPROC_SUBKEY,
+        WIN11_CLASSIC_MENU_INPROC_SUBKEY,
+        enable,
+    )
 }
 
 fn is_protected_policy_subkey(subkey: &str) -> bool {
@@ -647,6 +822,32 @@ pub fn plan_requires_elevation(mutations: &[RegMutation]) -> bool {
     mutations
         .iter()
         .any(|m| m.hive == RegistryHive::Hklm || is_protected_policy_subkey(&m.subkey))
+}
+
+fn allocate_backup_id(backups_dir: &Path) -> (String, String) {
+    let (base_id, created_at) = local_timestamp();
+    if !backups_dir.join(format!("{base_id}.reg")).exists()
+        && !backups_dir.join(format!("{base_id}.json")).exists()
+    {
+        return (base_id, created_at);
+    }
+    for n in 1..=999 {
+        let candidate = format!("{base_id}_{n:02}");
+        if !backups_dir.join(format!("{candidate}.reg")).exists()
+            && !backups_dir.join(format!("{candidate}.json")).exists()
+        {
+            return (candidate, created_at);
+        }
+    }
+    (format!("{base_id}_{}", std::process::id()), created_at)
+}
+
+fn is_valid_backup_id(id: &str) -> bool {
+    !id.is_empty()
+        && id.len() <= 64
+        && id
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || matches!(c, '_' | '-'))
 }
 
 pub fn apply_plan(plan: &ApplyPlan) -> ApplyReport {
@@ -666,22 +867,8 @@ pub fn apply_plan(plan: &ApplyPlan) -> ApplyReport {
         });
     }
 
-    let mut cleaned_empty_keys = 0usize;
-    for m in &plan.mutations {
-        if m.target == RegValueSnapshot::Missing
-            && read_reg_value(m.hive, &m.subkey, &m.value_name) == RegValueSnapshot::Missing
-        {
-            if is_hkcu_clsid_subkey(m.hive, &m.subkey) && cleanup_empty_hkcu_clsid_key(&m.subkey) {
-                cleaned_empty_keys += 1;
-            } else if is_hkcu_custom_subkey(m.hive, &m.subkey)
-                && cleanup_empty_hkcu_custom_key(&m.subkey)
-            {
-                cleaned_empty_keys += 1;
-            }
-        }
-    }
-
     if entries.is_empty() {
+        let cleaned_empty_keys = cleanup_empty_target_keys(&plan.mutations);
         if cleaned_empty_keys > 0 {
             notify_shell_assoc_changed();
         }
@@ -706,7 +893,7 @@ pub fn apply_plan(plan: &ApplyPlan) -> ApplyReport {
         };
     }
 
-    let (id, created_at) = local_timestamp();
+    let (id, created_at) = allocate_backup_id(&plan.backups_dir);
     let reg_filename = format!("{id}.reg");
     let json_filename = format!("{id}.json");
     let reg_path = plan.backups_dir.join(&reg_filename);
@@ -737,6 +924,7 @@ pub fn apply_plan(plan: &ApplyPlan) -> ApplyReport {
     match serde_json::to_string_pretty(&snapshot) {
         Ok(json_text) => {
             if let Err(e) = fs::write(&json_path, json_text) {
+                let _ = fs::remove_file(&reg_path);
                 return ApplyReport {
                     ok: false,
                     backup_id: None,
@@ -748,6 +936,7 @@ pub fn apply_plan(plan: &ApplyPlan) -> ApplyReport {
             }
         }
         Err(e) => {
+            let _ = fs::remove_file(&reg_path);
             return ApplyReport {
                 ok: false,
                 backup_id: None,
@@ -775,6 +964,7 @@ pub fn apply_plan(plan: &ApplyPlan) -> ApplyReport {
         applied += 1;
     }
 
+    cleanup_empty_target_keys(&plan.mutations);
     notify_shell_assoc_changed();
 
     ApplyReport {
@@ -812,6 +1002,9 @@ pub fn list_backups(backups_dir: &Path) -> Vec<BackupSnapshot> {
 }
 
 pub fn build_rollback_plan(backups_dir: &Path, backup_id: &str) -> Result<ApplyPlan, String> {
+    if !is_valid_backup_id(backup_id) {
+        return Err(format!("Invalid backup id: {backup_id}"));
+    }
     let json_path = backups_dir.join(format!("{backup_id}.json"));
     let raw = fs::read_to_string(&json_path)
         .map_err(|e| format!("Backup {backup_id} not found: {e}"))?;
@@ -983,25 +1176,27 @@ mod tests {
         let _ = hkcu.delete_subkey_all(test_clsid);
         let _ = fs::remove_dir_all(&temp_dir);
 
-        assert!(!is_classic_menu_enabled_at(&test_inproc));
+        assert!(!detect_classic_menu_status_at(&test_inproc, &test_inproc).enabled);
 
-        let enable_plan = build_classic_menu_plan_at(&temp_dir, &test_inproc, true);
+        let enable_plan =
+            build_classic_menu_plan_at(&temp_dir, &test_inproc, &test_inproc, true).unwrap();
         assert!(!plan_requires_elevation(&enable_plan.mutations));
         let enable_rep = apply_plan(&enable_plan);
         assert!(enable_rep.ok, "enable failed: {:?}", enable_rep.error);
         assert!(enable_rep.needs_explorer_restart);
-        assert!(is_classic_menu_enabled_at(&test_inproc));
+        assert!(detect_classic_menu_status_at(&test_inproc, &test_inproc).enabled);
 
         let enable_backup_id = enable_rep.backup_id.expect("expected enable backup id");
         let reg_bytes = fs::read(temp_dir.join(format!("{enable_backup_id}.reg"))).unwrap();
         let reg_text = decode_utf16_bytes(&reg_bytes[2..]);
         assert!(reg_text.contains(&format!("[-HKEY_CURRENT_USER\\{test_clsid}]")));
 
-        let disable_plan = build_classic_menu_plan_at(&temp_dir, &test_inproc, false);
+        let disable_plan =
+            build_classic_menu_plan_at(&temp_dir, &test_inproc, &test_inproc, false).unwrap();
         let disable_rep = apply_plan(&disable_plan);
         assert!(disable_rep.ok, "disable failed: {:?}", disable_rep.error);
         assert!(disable_rep.needs_explorer_restart);
-        assert!(!is_classic_menu_enabled_at(&test_inproc));
+        assert!(!detect_classic_menu_status_at(&test_inproc, &test_inproc).enabled);
         assert!(!subkey_exists(RegistryHive::Hkcu, &test_inproc));
         assert!(!subkey_exists(RegistryHive::Hkcu, test_clsid));
 
@@ -1010,7 +1205,7 @@ mod tests {
         assert!(rb_disable.needs_explorer_restart);
         let rb_disable_rep = apply_plan(&rb_disable);
         assert!(rb_disable_rep.ok);
-        assert!(is_classic_menu_enabled_at(&test_inproc));
+        assert!(detect_classic_menu_status_at(&test_inproc, &test_inproc).enabled);
 
         let rb_enable = build_rollback_plan(&temp_dir, &enable_backup_id).unwrap();
         let rb_enable_rep = apply_plan(&rb_enable);
@@ -1018,9 +1213,10 @@ mod tests {
         assert!(!subkey_exists(RegistryHive::Hkcu, test_clsid));
 
         let _ = hkcu.create_subkey(&test_inproc).unwrap();
-        assert!(is_classic_menu_enabled_at(&test_inproc));
-        let empty_cleanup_rep =
-            apply_plan(&build_classic_menu_plan_at(&temp_dir, &test_inproc, false));
+        assert!(detect_classic_menu_status_at(&test_inproc, &test_inproc).enabled);
+        let empty_cleanup_rep = apply_plan(
+            &build_classic_menu_plan_at(&temp_dir, &test_inproc, &test_inproc, false).unwrap(),
+        );
         assert!(empty_cleanup_rep.ok);
         assert_eq!(empty_cleanup_rep.applied_count, 1);
         assert!(empty_cleanup_rep.needs_explorer_restart);
@@ -1028,5 +1224,38 @@ mod tests {
 
         let _ = hkcu.delete_subkey_all(test_clsid);
         let _ = fs::remove_dir_all(&temp_dir);
+    }
+
+    #[test]
+    fn blocks_classic_menu_toggle_when_external_handler_registered() {
+        let test_clsid = r"Software\Classes\CLSID\{00000000-0000-0000-0000-5348544A5454}";
+        let test_inproc = format!(r"{test_clsid}\InprocServer32");
+        let temp_dir = std::env::temp_dir().join("shelltunej_test_win11_nilesoft");
+
+        let hkcu = RegKey::predef(HKEY_CURRENT_USER);
+        let _ = hkcu.delete_subkey_all(test_clsid);
+        let (key, _) = hkcu.create_subkey(&test_inproc).unwrap();
+        key.set_value("", &r"C:\Program Files\Nilesoft Shell\shell.dll")
+            .unwrap();
+
+        let status = detect_classic_menu_status_at(&test_inproc, &test_inproc);
+        assert!(!status.enabled);
+        assert!(status.blocked_by_external);
+        assert_eq!(
+            status.external_handler_name.as_deref(),
+            Some("Nilesoft Shell")
+        );
+        assert_eq!(status.external_handler_hive, Some(RegistryHive::Hkcu));
+        assert!(build_classic_menu_plan_at(&temp_dir, &test_inproc, &test_inproc, true).is_err());
+        assert!(build_classic_menu_plan_at(&temp_dir, &test_inproc, &test_inproc, false).is_err());
+
+        let _ = hkcu.delete_subkey_all(test_clsid);
+    }
+
+    #[test]
+    fn encodes_multiline_strings_as_hex1_and_rejects_bad_backup_id() {
+        let line = format_reg_line("Multi", &RegValueSnapshot::String("line1\nline2".to_string()));
+        assert!(line.starts_with("\"Multi\"=hex(1):"), "got {line}");
+        assert!(build_rollback_plan(&std::env::temp_dir(), r"..\evil").is_err());
     }
 }

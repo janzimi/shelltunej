@@ -162,7 +162,7 @@ pub fn expand_env_vars(input: &str) -> String {
     }
     let mut buf = vec![0u16; needed as usize];
     let written = unsafe { ExpandEnvironmentStringsW(wide.as_ptr(), buf.as_mut_ptr(), needed) };
-    if written == 0 {
+    if written == 0 || written > needed {
         return input.to_string();
     }
     let end = buf.iter().position(|&c| c == 0).unwrap_or(buf.len());

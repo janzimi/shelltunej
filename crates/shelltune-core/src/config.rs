@@ -71,7 +71,7 @@ impl AppPaths {
 pub fn load_config(paths: &AppPaths) -> AppConfig {
     fs::read_to_string(&paths.config_file)
         .ok()
-        .and_then(|raw| serde_json::from_str::<AppConfig>(&raw).ok())
+        .and_then(|raw| serde_json::from_str::<AppConfig>(raw.trim_start_matches('\u{FEFF}')).ok())
         .unwrap_or_default()
 }
 
@@ -80,5 +80,45 @@ pub fn save_config(paths: &AppPaths, config: &AppConfig) -> Result<(), String> {
         fs::create_dir_all(parent).map_err(|e| e.to_string())?;
     }
     let json = serde_json::to_string_pretty(config).map_err(|e| e.to_string())?;
-    fs::write(&paths.config_file, json).map_err(|e| e.to_string())
+    let tmp_path = paths.config_file.with_extension("json.tmp");
+    fs::write(&tmp_path, json).map_err(|e| e.to_string())?;
+    if let Err(e) = fs::rename(&tmp_path, &paths.config_file) {
+        let _ = fs::remove_file(&tmp_path);
+        return Err(e.to_string());
+    }
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn loads_config_with_utf8_bom_and_saves_atomically() {
+        let base = std::env::temp_dir().join("shelltunej_config_test");
+        let _ = fs::remove_dir_all(&base);
+        let paths = AppPaths {
+            config_file: base.join("config.json"),
+            backups_dir: base.join("backups"),
+            webview_dir: base.join("webview2"),
+            base_dir: base.clone(),
+            is_portable: true,
+        };
+        let mut cfg = AppConfig::default();
+        cfg.language = "ru".to_string();
+        cfg.hint_dismissed = true;
+        save_config(&paths, &cfg).unwrap();
+
+        let loaded = load_config(&paths);
+        assert_eq!(loaded.language, "ru");
+        assert!(loaded.hint_dismissed);
+
+        let raw = fs::read_to_string(&paths.config_file).unwrap();
+        fs::write(&paths.config_file, format!("\u{FEFF}{raw}")).unwrap();
+        let loaded_bom = load_config(&paths);
+        assert_eq!(loaded_bom.language, "ru");
+        assert!(loaded_bom.hint_dismissed);
+
+        let _ = fs::remove_dir_all(&base);
+    }
 }

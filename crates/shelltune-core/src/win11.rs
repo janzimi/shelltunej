@@ -300,6 +300,14 @@ fn local_tag_name(raw_name: &str) -> &str {
     raw_name.rsplit(':').next().unwrap_or(raw_name)
 }
 
+fn unescape_xml(raw: &str) -> String {
+    raw.replace("&amp;", "&")
+        .replace("&lt;", "<")
+        .replace("&gt;", ">")
+        .replace("&quot;", "\"")
+        .replace("&apos;", "'")
+}
+
 fn parse_manifest(xml_raw: &str) -> ParsedManifest {
     let xml = strip_xml_comments(xml_raw.trim_start_matches('\u{FEFF}'));
     let mut parsed = ParsedManifest::default();
@@ -349,9 +357,9 @@ fn parse_manifest(xml_raw: &str) -> ParsedManifest {
             && !self_closing
         {
             if let Some(close_rel) = xml[pos..].find('<') {
-                let text = xml[pos..pos + close_rel].trim();
+                let text = unescape_xml(xml[pos..pos + close_rel].trim());
                 if !text.is_empty() && !text.starts_with("ms-resource:") {
-                    parsed.display_name = Some(text.to_string());
+                    parsed.display_name = Some(text);
                 }
             }
             continue;
@@ -359,9 +367,9 @@ fn parse_manifest(xml_raw: &str) -> ParsedManifest {
 
         if local.eq_ignore_ascii_case("Logo") && parsed.package_logo.is_none() && !self_closing {
             if let Some(close_rel) = xml[pos..].find('<') {
-                let text = xml[pos..pos + close_rel].trim();
+                let text = unescape_xml(xml[pos..pos + close_rel].trim());
                 if !text.is_empty() {
-                    parsed.package_logo = Some(text.to_string());
+                    parsed.package_logo = Some(text);
                 }
             }
             continue;
@@ -370,23 +378,33 @@ fn parse_manifest(xml_raw: &str) -> ParsedManifest {
         if local.eq_ignore_ascii_case("Application") && parsed.executable.is_none() {
             let attrs = parse_attributes(attr_part);
             if let Some(exe) = attrs.get("executable") {
-                let trimmed = exe.trim();
-                if !trimmed.is_empty() {
-                    parsed.executable = Some(trimmed.to_string());
+                let cleaned = unescape_xml(exe.trim());
+                if !cleaned.is_empty() && !cleaned.contains('$') {
+                    parsed.executable = Some(cleaned);
                 }
             }
             continue;
         }
 
-        if local.eq_ignore_ascii_case("VisualElements") && parsed.square44_logo.is_none() {
+        if local.eq_ignore_ascii_case("VisualElements") {
             let attrs = parse_attributes(attr_part);
-            if let Some(logo) = attrs
-                .get("square44x44logo")
-                .or_else(|| attrs.get("square150x150logo"))
-            {
-                let trimmed = logo.trim();
-                if !trimmed.is_empty() {
-                    parsed.square44_logo = Some(trimmed.to_string());
+            if parsed.display_name.is_none() {
+                if let Some(dn) = attrs.get("displayname") {
+                    let cleaned = unescape_xml(dn.trim());
+                    if !cleaned.is_empty() && !cleaned.starts_with("ms-resource:") {
+                        parsed.display_name = Some(cleaned);
+                    }
+                }
+            }
+            if parsed.square44_logo.is_none() {
+                if let Some(logo) = attrs
+                    .get("square44x44logo")
+                    .or_else(|| attrs.get("square150x150logo"))
+                {
+                    let cleaned = unescape_xml(logo.trim());
+                    if !cleaned.is_empty() {
+                        parsed.square44_logo = Some(cleaned);
+                    }
                 }
             }
             continue;
@@ -459,14 +477,18 @@ fn resolve_pkg_relative(
     raw: &str,
     external_root: Option<&Path>,
     package_root: &Path,
+    require_exists: bool,
 ) -> Option<String> {
     let clean = raw.trim().trim_matches('"');
-    if clean.is_empty() {
+    if clean.is_empty() || clean.contains('$') {
         return None;
     }
     let p = Path::new(clean);
     if p.is_absolute() {
-        return Some(clean.to_string());
+        if !require_exists || p.exists() {
+            return Some(clean.to_string());
+        }
+        return None;
     }
     if let Some(ext) = external_root {
         let candidate = ext.join(p);
@@ -478,13 +500,17 @@ fn resolve_pkg_relative(
     if candidate.exists() {
         return Some(candidate.to_string_lossy().into_owned());
     }
-    Some(
-        external_root
-            .unwrap_or(package_root)
-            .join(p)
-            .to_string_lossy()
-            .into_owned(),
-    )
+    if require_exists {
+        None
+    } else {
+        Some(
+            external_root
+                .unwrap_or(package_root)
+                .join(p)
+                .to_string_lossy()
+                .into_owned(),
+        )
+    }
 }
 
 fn has_mrt_variant(base_file: &Path) -> bool {
@@ -566,27 +592,45 @@ fn resolve_pkg_asset(
     None
 }
 
-fn read_packaged_com_dll(
+fn parse_package_version(package_full_name: &str) -> (u64, u64, u64, u64) {
+    let Some(ver_part) = package_full_name.split('_').nth(1) else {
+        return (0, 0, 0, 0);
+    };
+    let mut nums = ver_part
+        .split('.')
+        .map(|s| s.parse::<u64>().unwrap_or(0));
+    (
+        nums.next().unwrap_or(0),
+        nums.next().unwrap_or(0),
+        nums.next().unwrap_or(0),
+        nums.next().unwrap_or(0),
+    )
+}
+
+fn read_packaged_com_class(
     package_full_name: &str,
     clsid: &str,
     external_root: Option<&Path>,
     package_root: &Path,
-) -> Option<String> {
+) -> (bool, Option<String>) {
     let subkey = format!(r"{PACKAGED_COM_SUBKEY}\{package_full_name}\Class\{clsid}");
+    let mut registered = false;
     for root in [
         RegKey::predef(HKEY_CURRENT_USER),
         RegKey::predef(HKEY_LOCAL_MACHINE),
     ] {
         if let Ok(key) = root.open_subkey_with_flags(&subkey, KEY_READ) {
+            registered = true;
             if let Ok(raw_dll) = key.get_value::<String, _>("DllPath") {
-                if let Some(resolved) = resolve_pkg_relative(&raw_dll, external_root, package_root)
+                if let Some(resolved) =
+                    resolve_pkg_relative(&raw_dll, external_root, package_root, false)
                 {
-                    return Some(resolved);
+                    return (true, Some(resolved));
                 }
             }
         }
     }
-    None
+    (registered, None)
 }
 
 fn is_builtin_windows_package(pkg_name: &str) -> bool {
@@ -633,7 +677,9 @@ pub fn scan_win11_context_menus() -> Vec<Win11MenuEntry> {
         return Vec::new();
     };
 
-    let mut grouped: BTreeMap<String, (Win11MenuEntry, BTreeSet<String>)> = BTreeMap::new();
+    type PkgRank = (bool, (u64, u64, u64, u64));
+    let mut grouped: BTreeMap<String, (Win11MenuEntry, BTreeSet<String>, PkgRank)> =
+        BTreeMap::new();
 
     for pkg_name in packages_key.enum_keys().flatten() {
         let Ok(pkg_key) = packages_key.open_subkey_with_flags(&pkg_name, KEY_READ) else {
@@ -675,7 +721,7 @@ pub fn scan_win11_context_menus() -> Vec<Win11MenuEntry> {
         let exe_path = parsed
             .executable
             .as_deref()
-            .and_then(|e| resolve_pkg_relative(e, external_root.as_deref(), &root_path));
+            .and_then(|e| resolve_pkg_relative(e, external_root.as_deref(), &root_path, true));
         let logo_path = parsed
             .square44_logo
             .as_deref()
@@ -687,37 +733,75 @@ pub fn scan_win11_context_menus() -> Vec<Win11MenuEntry> {
                     .and_then(|l| resolve_pkg_asset(l, external_root.as_deref(), &root_path))
             });
         let is_win_pkg = is_builtin_windows_package(&pkg_name);
+        let pkg_version = parse_package_version(&pkg_name);
 
         for verb in parsed.verbs {
-            let entry = grouped.entry(verb.clsid.clone()).or_insert_with(|| {
-                let dll_path = read_packaged_com_dll(
+            if let Some(existing) = grouped.get_mut(&verb.clsid) {
+                if existing.0.package_full_name == pkg_name {
+                    existing.1.insert(verb.item_type);
+                    continue;
+                }
+                let (registered, dll_path) = read_packaged_com_class(
                     &pkg_name,
                     &verb.clsid,
                     external_root.as_deref(),
                     &root_path,
                 );
+                let rank = (registered, pkg_version);
+                if rank > existing.2 {
+                    let mut types = BTreeSet::new();
+                    types.insert(verb.item_type);
+                    *existing = (
+                        Win11MenuEntry {
+                            package_full_name: pkg_name.clone(),
+                            package_display_name: display_name.clone(),
+                            verb_id: verb.verb_id,
+                            clsid: verb.clsid,
+                            item_types: Vec::new(),
+                            dll_path,
+                            exe_path: exe_path.clone(),
+                            logo_path: logo_path.clone(),
+                            is_windows_package: is_win_pkg,
+                        },
+                        types,
+                        rank,
+                    );
+                }
+                continue;
+            }
+
+            let (registered, dll_path) = read_packaged_com_class(
+                &pkg_name,
+                &verb.clsid,
+                external_root.as_deref(),
+                &root_path,
+            );
+            let mut types = BTreeSet::new();
+            types.insert(verb.item_type);
+            grouped.insert(
+                verb.clsid.clone(),
                 (
                     Win11MenuEntry {
                         package_full_name: pkg_name.clone(),
                         package_display_name: display_name.clone(),
-                        verb_id: verb.verb_id.clone(),
-                        clsid: verb.clsid.clone(),
+                        verb_id: verb.verb_id,
+                        clsid: verb.clsid,
                         item_types: Vec::new(),
                         dll_path,
                         exe_path: exe_path.clone(),
                         logo_path: logo_path.clone(),
                         is_windows_package: is_win_pkg,
                     },
-                    BTreeSet::new(),
-                )
-            });
-            entry.1.insert(verb.item_type);
+                    types,
+                    (registered, pkg_version),
+                ),
+            );
         }
     }
 
     let mut result: Vec<Win11MenuEntry> = grouped
         .into_values()
-        .map(|(mut entry, types)| {
+        .map(|(mut entry, types, _)| {
             entry.item_types = types.into_iter().collect();
             entry
         })
@@ -775,6 +859,14 @@ mod tests {
         assert_eq!(parsed.package_logo.as_deref(), Some(r"Assets\StoreLogo.png"));
         assert_eq!(parsed.verbs.len(), 2);
         assert_eq!(parsed.verbs[0].clsid, "{11112222-3333-4444-5555-666677778888}");
+        assert!(
+            parse_package_version("Microsoft.Paint_11.2508.2.0_x64__8wekyb3d8bbwe")
+                > parse_package_version("Microsoft.Paint_11.2409.1.0_x64__8wekyb3d8bbwe")
+        );
+        let fallback_xml = r#"<Package><Properties><DisplayName>ms-resource:Name</DisplayName></Properties><Applications><Application Executable="$targetnametoken$.exe"><uap:VisualElements DisplayName="Docs &amp; Tools" /></Application></Applications></Package>"#;
+        let parsed_fb = parse_manifest(fallback_xml);
+        assert_eq!(parsed_fb.display_name.as_deref(), Some("Docs & Tools"));
+        assert!(parsed_fb.executable.is_none());
     }
 
     #[test]

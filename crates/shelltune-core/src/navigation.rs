@@ -118,6 +118,10 @@ fn subkey_exists(hive: RegistryHive, subkey: &str) -> bool {
         .is_ok()
 }
 
+fn has_win11_home(is_win11: bool, os_build: u32) -> bool {
+    is_win11 && os_build >= BUILD_WIN11_22H2
+}
+
 fn has_hidden_by_default(subkey: &str) -> bool {
     match read_reg_value(RegistryHive::Hklm, subkey, "HiddenByDefault") {
         RegValueSnapshot::Dword(v) => v != 0,
@@ -134,15 +138,13 @@ fn is_home_namespace_ok(
     win11_exists: bool,
     win11_hidden: bool,
 ) -> bool {
-    if !is_win11 {
+    if !has_win11_home(is_win11, os_build) {
         return true;
     }
     if os_build >= BUILD_WIN11_24H2 {
         primary_exists && !primary_hidden
-    } else if os_build >= BUILD_WIN11_22H2 {
-        (win11_exists && !win11_hidden) || (primary_exists && !primary_hidden)
     } else {
-        primary_exists && !primary_hidden
+        (win11_exists && !win11_hidden) || (primary_exists && !primary_hidden)
     }
 }
 
@@ -160,12 +162,15 @@ fn is_gallery_namespace_ok(
     }
 }
 
-fn is_empty_hkcu_clsid_residue(clsid: &str) -> bool {
-    let path = clsid_hkcu_path(clsid);
-    match hive_root(RegistryHive::Hkcu).open_subkey_with_flags(&path, KEY_READ) {
+fn is_empty_hkcu_subkey(subkey: &str) -> bool {
+    match hive_root(RegistryHive::Hkcu).open_subkey_with_flags(subkey, KEY_READ) {
         Ok(key) => key.enum_keys().next().is_none() && key.enum_values().next().is_none(),
         Err(_) => false,
     }
+}
+
+fn is_empty_hkcu_clsid_residue(clsid: &str) -> bool {
+    is_empty_hkcu_subkey(&clsid_hkcu_path(clsid))
 }
 
 fn read_dword(hive: RegistryHive, subkey: &str, value: &str) -> Option<u32> {
@@ -186,6 +191,14 @@ fn clsid_pinned_override(clsid: &str) -> Option<bool> {
         "System.IsPinnedToNameSpaceTree",
     )
     .map(|v| v != 0)
+}
+
+fn clsid_pinned_hklm_disabled(clsid: &str) -> bool {
+    read_dword(
+        RegistryHive::Hklm,
+        &format!(r"Software\Classes\CLSID\{clsid}"),
+        "System.IsPinnedToNameSpaceTree",
+    ) == Some(0)
 }
 
 fn clsid_pinned_effective(clsid: &str, default_val: bool) -> bool {
@@ -209,7 +222,20 @@ fn non_enum_hidden(clsid: &str) -> (bool, bool) {
 }
 
 fn is_clsid(s: &str) -> bool {
-    s.len() == 38 && s.starts_with('{') && s.ends_with('}')
+    let bytes = s.as_bytes();
+    if bytes.len() != 38 || bytes[0] != b'{' || bytes[37] != b'}' {
+        return false;
+    }
+    for (i, &b) in bytes[1..37].iter().enumerate() {
+        if matches!(i, 8 | 13 | 18 | 23) {
+            if b != b'-' {
+                return false;
+            }
+        } else if !b.is_ascii_hexdigit() {
+            return false;
+        }
+    }
+    true
 }
 
 fn is_usable_display_name(s: &str) -> bool {
@@ -307,6 +333,10 @@ fn resolve_dynamic_node_meta(
 pub fn quick_access_cache_path() -> PathBuf {
     let appdata = std::env::var_os("APPDATA")
         .map(PathBuf::from)
+        .or_else(|| {
+            std::env::var_os("USERPROFILE")
+                .map(|p| PathBuf::from(p).join("AppData").join("Roaming"))
+        })
         .unwrap_or_else(|| PathBuf::from("."));
     appdata
         .join("Microsoft")
@@ -344,7 +374,7 @@ fn filter_noop_mutations(mutations: Vec<RegMutation>) -> Vec<RegMutation> {
                 && m.subkey
                     .to_ascii_lowercase()
                     .starts_with(r"software\classes\clsid\{")
-                && subkey_exists(RegistryHive::Hkcu, &m.subkey)
+                && is_empty_hkcu_subkey(&m.subkey)
         })
         .collect()
 }
@@ -352,7 +382,7 @@ fn filter_noop_mutations(mutations: Vec<RegMutation>) -> Vec<RegMutation> {
 pub fn scan_navigation_pane() -> NavigationState {
     let win = windows_version();
     let is_win11 = win.is_win11;
-    let is_win11_22h2_plus = is_win11 && win.build >= BUILD_WIN11_22H2;
+    let is_win11_22h2_plus = has_win11_home(is_win11, win.build);
     let is_win11_24h2_plus = is_win11 && win.build >= BUILD_WIN11_24H2;
     let is_win11_feature_gated = is_win11_22h2_plus && !is_win11_24h2_plus;
 
@@ -361,7 +391,11 @@ pub fn scan_navigation_pane() -> NavigationState {
 
     let hub_hkcu = read_dword(RegistryHive::Hkcu, EXPLORER_KEY, "HubMode");
     let hub_hklm = read_dword(RegistryHive::Hklm, EXPLORER_KEY, "HubMode");
-    let hub_hidden = hub_hkcu == Some(1) || hub_hklm == Some(1);
+    let hub_hidden = if is_win11_22h2_plus {
+        hub_hkcu == Some(1) || hub_hklm == Some(1)
+    } else {
+        hub_hklm == Some(1)
+    };
 
     let ns_home_primary = format!(r"{DESKTOP_NS_KEY}\{CLSID_HOME}");
     let ns_home_win11 = format!(r"{NS_HOME_WIN11_KEY}\{CLSID_HOME}");
@@ -372,8 +406,9 @@ pub fn scan_navigation_pane() -> NavigationState {
     let home_ns_primary_hidden = has_hidden_by_default(&ns_home_primary);
     let home_ns_win11_exists = subkey_exists(RegistryHive::Hklm, &ns_home_win11);
     let home_ns_win11_hidden = has_hidden_by_default(&ns_home_win11);
-    let home_ns_dash_exists = subkey_exists(RegistryHive::Hklm, &ns_home_disabled_dash)
-        || subkey_exists(RegistryHive::Hklm, &ns_home_win11_dash);
+    let home_ns_dash_exists = is_win11_22h2_plus
+        && (subkey_exists(RegistryHive::Hklm, &ns_home_disabled_dash)
+            || subkey_exists(RegistryHive::Hklm, &ns_home_win11_dash));
 
     let home_nav_ns_ok = is_home_namespace_ok(
         is_win11,
@@ -387,7 +422,8 @@ pub fn scan_navigation_pane() -> NavigationState {
     let (ne_home_cu, ne_home_lm) = non_enum_hidden(CLSID_HOME);
     let (ne_qa_cu, ne_qa_lm) = non_enum_hidden(CLSID_QUICK_ACCESS);
     let home_pinned_override = clsid_pinned_override(CLSID_HOME);
-    let qa_pinned_override = clsid_pinned_override(CLSID_QUICK_ACCESS);
+    let home_pinned_eff = clsid_pinned_effective(CLSID_HOME, true);
+    let qa_pinned_eff = clsid_pinned_effective(CLSID_QUICK_ACCESS, true);
 
     let qa_attr_hkcu = read_dword(
         RegistryHive::Hkcu,
@@ -404,7 +440,7 @@ pub fn scan_navigation_pane() -> NavigationState {
     let mut home_issues_en = Vec::new();
     let mut home_health = NavHealth::Ok;
 
-    if is_win11 && !home_nav_ns_ok {
+    if is_win11_22h2_plus && !home_nav_ns_ok {
         home_health = NavHealth::Broken;
         if is_win11_24h2_plus && home_ns_primary_exists && home_ns_primary_hidden {
             home_issues_ru.push(
@@ -486,17 +522,17 @@ pub fn scan_navigation_pane() -> NavigationState {
     if hub_hidden {
         hide_layers += 1;
     }
-    if home_pinned_override == Some(false) || qa_pinned_override == Some(false) {
+    if (is_win11_22h2_plus && !home_pinned_eff) || !qa_pinned_eff {
         hide_layers += 1;
     }
-    if ne_home_cu || ne_home_lm || ne_qa_cu || ne_qa_lm {
+    if (is_win11_22h2_plus && (ne_home_cu || ne_home_lm)) || ne_qa_cu || ne_qa_lm {
         hide_layers += 1;
     }
-    if is_win11 && !home_nav_ns_ok {
+    if is_win11_22h2_plus && !home_nav_ns_ok {
         hide_layers += 1;
     }
 
-    if hub_hidden {
+    if is_win11_22h2_plus && hub_hidden {
         if home_health == NavHealth::Ok {
             home_health = NavHealth::Conflict;
         }
@@ -625,18 +661,19 @@ pub fn scan_navigation_pane() -> NavigationState {
         });
     }
 
-    let home_clsid_residue = is_empty_hkcu_clsid_residue(CLSID_HOME);
+    let home_clsid_residue = is_empty_hkcu_clsid_residue(CLSID_HOME)
+        || is_empty_hkcu_clsid_residue(CLSID_QUICK_ACCESS);
     let gallery_clsid_residue = is_win11_22h2_plus && is_empty_hkcu_clsid_residue(CLSID_GALLERY);
     if home_clsid_residue {
         if home_health == NavHealth::Ok {
             home_health = NavHealth::Conflict;
         }
         home_issues_ru.push(
-            "В HKCU\\Software\\Classes\\CLSID остался пустой ключ-переопределение {f874310e-...}."
+            "В HKCU\\Software\\Classes\\CLSID остался пустой ключ-переопределение узла «Главная / Быстрый доступ»."
                 .to_string(),
         );
         home_issues_en.push(
-            "Empty override subkey {f874310e-...} remains in HKCU\\Software\\Classes\\CLSID."
+            "Empty override subkey for Home / Quick Access remains in HKCU\\Software\\Classes\\CLSID."
                 .to_string(),
         );
     }
@@ -652,7 +689,7 @@ pub fn scan_navigation_pane() -> NavigationState {
         });
     }
 
-    if is_win11 && home_pinned_override == Some(false) {
+    if is_win11_22h2_plus && !home_pinned_eff {
         if home_health == NavHealth::Ok {
             home_health = NavHealth::Conflict;
         }
@@ -666,47 +703,56 @@ pub fn scan_navigation_pane() -> NavigationState {
         );
     }
 
-    let home_visible = !hub_hidden
-        && home_nav_ns_ok
-        && !ne_home_cu
-        && !ne_home_lm
-        && !ne_qa_cu
-        && !ne_qa_lm
-        && home_pinned_override != Some(false)
-        && qa_pinned_override != Some(false);
+    let home_visible = if is_win11_22h2_plus {
+        !hub_hidden
+            && home_nav_ns_ok
+            && !ne_home_cu
+            && !ne_home_lm
+            && !ne_qa_cu
+            && !ne_qa_lm
+            && home_pinned_eff
+            && qa_pinned_eff
+    } else {
+        !hub_hidden && !ne_qa_cu && !ne_qa_lm && qa_pinned_eff
+    };
 
-    let home_needs_uac = !is_win11
-        || hub_hklm == Some(1)
-        || ne_home_cu
-        || ne_home_lm
-        || ne_qa_cu
-        || ne_qa_lm
-        || !home_nav_ns_ok
-        || no_recent_docs_hkcu
-        || no_recent_docs_hklm;
+    let home_needs_uac = !is_win11_22h2_plus
+        || (!home_visible
+            && (hub_hklm == Some(1)
+                || ne_home_cu
+                || ne_home_lm
+                || ne_qa_cu
+                || ne_qa_lm
+                || !home_nav_ns_ok
+                || no_recent_docs_hkcu
+                || no_recent_docs_hklm));
 
     nodes.push(NavNode {
         id: "home".to_string(),
-        clsid: CLSID_HOME.to_string(),
+        clsid: if is_win11_22h2_plus {
+            CLSID_HOME.to_string()
+        } else {
+            CLSID_QUICK_ACCESS.to_string()
+        },
         group: NavNodeGroup::Core,
-        title_ru: if is_win11 {
+        title_ru: if is_win11_22h2_plus {
             "Главная (Быстрый доступ)".to_string()
         } else {
             "Быстрый доступ".to_string()
         },
-        title_en: if is_win11 {
+        title_en: if is_win11_22h2_plus {
             "Home (Quick Access)".to_string()
         } else {
             "Quick Access".to_string()
         },
-        desc_ru: if is_win11 {
+        desc_ru: if is_win11_22h2_plus {
             "Верхний узел с закреплёнными папками и недавними файлами. В Windows 11 его скрытие отключает мгновенное обновление закреплённых папок до переоткрытия Проводника."
                 .to_string()
         } else {
             "Верхний узел с закреплёнными папками и недавними файлами. Включение автоматически снимает конфликты реестра."
                 .to_string()
         },
-        desc_en: if is_win11 {
+        desc_en: if is_win11_22h2_plus {
             "Top node with pinned folders and recent files. On Windows 11, hiding it disables live updates for pinned folders until Explorer is reopened."
                 .to_string()
         } else {
@@ -808,11 +854,12 @@ pub fn scan_navigation_pane() -> NavigationState {
             issues_en.push("Gallery is blocked by HKLM\\Policies\\NonEnum policy.".to_string());
         }
 
-        let gal_needs_uac = if is_win11_24h2_plus {
-            !gal_ns_ok || ne_cu || ne_lm
-        } else {
-            !gal_ns_win11_exists || gal_ns_win11_hidden || ne_cu || ne_lm
-        };
+        let gal_needs_uac = !gal_visible
+            && (if is_win11_24h2_plus {
+                !gal_ns_ok || ne_cu || ne_lm
+            } else {
+                !gal_ns_win11_exists || gal_ns_win11_hidden || ne_cu || ne_lm
+            });
 
         nodes.push(NavNode {
             id: "gallery".to_string(),
@@ -847,7 +894,7 @@ pub fn scan_navigation_pane() -> NavigationState {
             health: NavHealth::Ok,
             issues_ru: Vec::new(),
             issues_en: Vec::new(),
-            requires_elevation_to_toggle: ne_cu || ne_lm,
+            requires_elevation_to_toggle: !visible && (ne_cu || ne_lm),
         });
     }
 
@@ -867,7 +914,7 @@ pub fn scan_navigation_pane() -> NavigationState {
             health: NavHealth::Ok,
             issues_ru: Vec::new(),
             issues_en: Vec::new(),
-            requires_elevation_to_toggle: ne_cu || ne_lm,
+            requires_elevation_to_toggle: !visible && (ne_cu || ne_lm),
         });
     }
 
@@ -887,12 +934,13 @@ pub fn scan_navigation_pane() -> NavigationState {
             health: NavHealth::Ok,
             issues_ru: Vec::new(),
             issues_en: Vec::new(),
-            requires_elevation_to_toggle: ne_cu || ne_lm,
+            requires_elevation_to_toggle: !visible && (ne_cu || ne_lm),
         });
     }
 
     {
-        let visible = clsid_pinned_effective(CLSID_RECYCLE_BIN, false);
+        let (ne_cu, ne_lm) = non_enum_hidden(CLSID_RECYCLE_BIN);
+        let visible = clsid_pinned_effective(CLSID_RECYCLE_BIN, false) && !ne_cu && !ne_lm;
         nodes.push(NavNode {
             id: "recycle_bin".to_string(),
             clsid: CLSID_RECYCLE_BIN.to_string(),
@@ -906,7 +954,7 @@ pub fn scan_navigation_pane() -> NavigationState {
             health: NavHealth::Ok,
             issues_ru: Vec::new(),
             issues_en: Vec::new(),
-            requires_elevation_to_toggle: false,
+            requires_elevation_to_toggle: !visible && (ne_cu || ne_lm),
         });
     }
 
@@ -927,7 +975,7 @@ pub fn scan_navigation_pane() -> NavigationState {
             health: NavHealth::Ok,
             issues_ru: Vec::new(),
             issues_en: Vec::new(),
-            requires_elevation_to_toggle: ne_cu || ne_lm,
+            requires_elevation_to_toggle: !visible && (ne_cu || ne_lm),
         });
     }
 
@@ -935,6 +983,8 @@ pub fn scan_navigation_pane() -> NavigationState {
         .iter()
         .map(|n| n.clsid.to_ascii_uppercase())
         .collect();
+    seen_clsids.insert(CLSID_HOME.to_ascii_uppercase());
+    seen_clsids.insert(CLSID_QUICK_ACCESS.to_ascii_uppercase());
 
     if let Ok(ns_key) =
         hive_root(RegistryHive::Hkcu).open_subkey_with_flags(DESKTOP_NS_KEY, KEY_READ)
@@ -970,16 +1020,16 @@ pub fn scan_navigation_pane() -> NavigationState {
                 health: NavHealth::Ok,
                 issues_ru: Vec::new(),
                 issues_en: Vec::new(),
-                requires_elevation_to_toggle: ne_cu || ne_lm,
+                requires_elevation_to_toggle: !visible && (ne_cu || ne_lm),
             });
         }
     }
 
     let onedrive_upper = CLSID_ONEDRIVE.to_ascii_uppercase();
-    if !seen_clsids.contains(&onedrive_upper)
-        && subkey_exists(RegistryHive::Hkcu, &clsid_hkcu_path(CLSID_ONEDRIVE))
-    {
-        let visible = clsid_pinned_effective(CLSID_ONEDRIVE, true);
+    let onedrive_bag = format!(r"{}\Instance\InitPropertyBag", clsid_hkcu_path(CLSID_ONEDRIVE));
+    if !seen_clsids.contains(&onedrive_upper) && subkey_exists(RegistryHive::Hkcu, &onedrive_bag) {
+        let (ne_cu, ne_lm) = non_enum_hidden(CLSID_ONEDRIVE);
+        let visible = clsid_pinned_effective(CLSID_ONEDRIVE, true) && !ne_cu && !ne_lm;
         nodes.push(NavNode {
             id: format!("cloud:{onedrive_upper}"),
             clsid: CLSID_ONEDRIVE.to_string(),
@@ -993,7 +1043,7 @@ pub fn scan_navigation_pane() -> NavigationState {
             health: NavHealth::Ok,
             issues_ru: Vec::new(),
             issues_en: Vec::new(),
-            requires_elevation_to_toggle: false,
+            requires_elevation_to_toggle: !visible && (ne_cu || ne_lm),
         });
     }
 
@@ -1070,6 +1120,10 @@ fn clear_no_recent_docs_policy(label: &str, out: &mut Vec<RegMutation>) {
 }
 
 fn ensure_win11_home_namespaces(os_build: u32, label: &str, out: &mut Vec<RegMutation>) {
+    if os_build < BUILD_WIN11_22H2 {
+        return;
+    }
+
     let ns_primary = format!(r"{DESKTOP_NS_KEY}\{CLSID_HOME}");
 
     if os_build >= BUILD_WIN11_24H2 {
@@ -1092,43 +1146,23 @@ fn ensure_win11_home_namespaces(os_build: u32, label: &str, out: &mut Vec<RegMut
         return;
     }
 
-    if os_build >= BUILD_WIN11_22H2 {
-        let ns_win11 = format!(r"{NS_HOME_WIN11_KEY}\{CLSID_HOME}");
-        if !subkey_exists(RegistryHive::Hklm, &ns_win11) {
-            out.push(RegMutation {
-                hive: RegistryHive::Hklm,
-                subkey: ns_win11.clone(),
-                value_name: String::new(),
-                target: RegValueSnapshot::String("CLSID_MSGraphHomeFolder".to_string()),
-                label: label.to_string(),
-            });
-        }
+    let ns_win11 = format!(r"{NS_HOME_WIN11_KEY}\{CLSID_HOME}");
+    if !subkey_exists(RegistryHive::Hklm, &ns_win11) {
         out.push(RegMutation {
             hive: RegistryHive::Hklm,
-            subkey: ns_win11,
-            value_name: "HiddenByDefault".to_string(),
-            target: RegValueSnapshot::Missing,
+            subkey: ns_win11.clone(),
+            value_name: String::new(),
+            target: RegValueSnapshot::String("CLSID_MSGraphHomeFolder".to_string()),
             label: label.to_string(),
         });
-        if !subkey_exists(RegistryHive::Hklm, &ns_primary) {
-            out.push(RegMutation {
-                hive: RegistryHive::Hklm,
-                subkey: ns_primary.clone(),
-                value_name: String::new(),
-                target: RegValueSnapshot::String("CLSID_MSGraphHomeFolder".to_string()),
-                label: label.to_string(),
-            });
-            out.push(RegMutation {
-                hive: RegistryHive::Hklm,
-                subkey: ns_primary,
-                value_name: "HiddenByDefault".to_string(),
-                target: RegValueSnapshot::Dword(1),
-                label: label.to_string(),
-            });
-        }
-        return;
     }
-
+    out.push(RegMutation {
+        hive: RegistryHive::Hklm,
+        subkey: ns_win11,
+        value_name: "HiddenByDefault".to_string(),
+        target: RegValueSnapshot::Missing,
+        label: label.to_string(),
+    });
     if !subkey_exists(RegistryHive::Hklm, &ns_primary) {
         out.push(RegMutation {
             hive: RegistryHive::Hklm,
@@ -1137,14 +1171,14 @@ fn ensure_win11_home_namespaces(os_build: u32, label: &str, out: &mut Vec<RegMut
             target: RegValueSnapshot::String("CLSID_MSGraphHomeFolder".to_string()),
             label: label.to_string(),
         });
+        out.push(RegMutation {
+            hive: RegistryHive::Hklm,
+            subkey: ns_primary,
+            value_name: "HiddenByDefault".to_string(),
+            target: RegValueSnapshot::Dword(1),
+            label: label.to_string(),
+        });
     }
-    out.push(RegMutation {
-        hive: RegistryHive::Hklm,
-        subkey: ns_primary,
-        value_name: "HiddenByDefault".to_string(),
-        target: RegValueSnapshot::Missing,
-        label: label.to_string(),
-    });
 }
 
 fn ensure_win11_gallery_namespaces(os_build: u32, label: &str, out: &mut Vec<RegMutation>) {
@@ -1209,12 +1243,21 @@ fn ensure_win11_gallery_namespaces(os_build: u32, label: &str, out: &mut Vec<Reg
     }
 }
 
+fn pinned_restore_target(clsid: &str) -> RegValueSnapshot {
+    if clsid_pinned_hklm_disabled(clsid) {
+        RegValueSnapshot::Dword(1)
+    } else {
+        RegValueSnapshot::Missing
+    }
+}
+
 pub fn build_nav_node_toggle_plan(
     backups_dir: &Path,
     node_id: &str,
     enable: bool,
 ) -> Result<ApplyPlan, String> {
     let state = scan_navigation_pane();
+    let is_win11_home = has_win11_home(state.is_win11, state.os_build);
     let node = state
         .nodes
         .iter()
@@ -1241,21 +1284,25 @@ pub fn build_nav_node_toggle_plan(
                     target: RegValueSnapshot::Missing,
                     label: label.clone(),
                 });
-                clear_non_enum(CLSID_HOME, &label, &mut mutations);
+                if is_win11_home {
+                    clear_non_enum(CLSID_HOME, &label, &mut mutations);
+                }
                 clear_non_enum(CLSID_QUICK_ACCESS, &label, &mut mutations);
                 clear_no_recent_docs_policy("NoRecentDocsHistory", &mut mutations);
-                mutations.push(RegMutation {
-                    hive: RegistryHive::Hkcu,
-                    subkey: clsid_hkcu_path(CLSID_HOME),
-                    value_name: "System.IsPinnedToNameSpaceTree".to_string(),
-                    target: RegValueSnapshot::Missing,
-                    label: label.clone(),
-                });
+                if is_win11_home {
+                    mutations.push(RegMutation {
+                        hive: RegistryHive::Hkcu,
+                        subkey: clsid_hkcu_path(CLSID_HOME),
+                        value_name: "System.IsPinnedToNameSpaceTree".to_string(),
+                        target: pinned_restore_target(CLSID_HOME),
+                        label: label.clone(),
+                    });
+                }
                 mutations.push(RegMutation {
                     hive: RegistryHive::Hkcu,
                     subkey: clsid_hkcu_path(CLSID_QUICK_ACCESS),
                     value_name: "System.IsPinnedToNameSpaceTree".to_string(),
-                    target: RegValueSnapshot::Missing,
+                    target: pinned_restore_target(CLSID_QUICK_ACCESS),
                     label: label.clone(),
                 });
                 mutations.push(RegMutation {
@@ -1265,7 +1312,7 @@ pub fn build_nav_node_toggle_plan(
                     target: RegValueSnapshot::Missing,
                     label: label.clone(),
                 });
-                if state.is_win11 {
+                if is_win11_home {
                     ensure_win11_home_namespaces(state.os_build, &label, &mut mutations);
                 }
                 if read_dword(RegistryHive::Hkcu, EXPLORER_ADV_KEY, "Start_TrackDocs") == Some(0) {
@@ -1277,7 +1324,7 @@ pub fn build_nav_node_toggle_plan(
                         label: "Start_TrackDocs".to_string(),
                     });
                 }
-            } else if state.is_win11 {
+            } else if is_win11_home {
                 mutations.push(RegMutation {
                     hive: RegistryHive::Hkcu,
                     subkey: clsid_hkcu_path(CLSID_HOME),
@@ -1302,7 +1349,7 @@ pub fn build_nav_node_toggle_plan(
                     hive: RegistryHive::Hkcu,
                     subkey: clsid_hkcu_path(CLSID_GALLERY),
                     value_name: "System.IsPinnedToNameSpaceTree".to_string(),
-                    target: RegValueSnapshot::Missing,
+                    target: pinned_restore_target(CLSID_GALLERY),
                     label: label.clone(),
                 });
                 ensure_win11_gallery_namespaces(state.os_build, &label, &mut mutations);
@@ -1317,7 +1364,9 @@ pub fn build_nav_node_toggle_plan(
             }
         }
         "libraries" | "recycle_bin" => {
-            clear_non_enum(&node.clsid, &label, &mut mutations);
+            if enable {
+                clear_non_enum(&node.clsid, &label, &mut mutations);
+            }
             mutations.push(RegMutation {
                 hive: RegistryHive::Hkcu,
                 subkey: clsid_hkcu_path(&node.clsid),
@@ -1339,7 +1388,7 @@ pub fn build_nav_node_toggle_plan(
                 subkey: clsid_hkcu_path(&node.clsid),
                 value_name: "System.IsPinnedToNameSpaceTree".to_string(),
                 target: if enable && node.group == NavNodeGroup::Core {
-                    RegValueSnapshot::Missing
+                    pinned_restore_target(&node.clsid)
                 } else {
                     RegValueSnapshot::Dword(if enable { 1 } else { 0 })
                 },
@@ -1433,6 +1482,7 @@ pub fn build_nav_behavior_plan(
 
 pub fn build_navigation_factory_reset_plan(backups_dir: &Path) -> ApplyPlan {
     let state = scan_navigation_pane();
+    let is_win11_home = has_win11_home(state.is_win11, state.os_build);
     let mut mutations = Vec::new();
 
     mutations.push(RegMutation {
@@ -1490,7 +1540,7 @@ pub fn build_navigation_factory_reset_plan(backups_dir: &Path) -> ApplyPlan {
         label: "Quick Access Attributes (HKCU)".to_string(),
     });
 
-    if state.is_win11 {
+    if is_win11_home {
         ensure_win11_home_namespaces(state.os_build, "Restore Home NameSpace", &mut mutations);
         ensure_win11_gallery_namespaces(
             state.os_build,
@@ -1592,6 +1642,7 @@ mod tests {
     #[test]
     fn evaluates_win10_and_win11_namespace_matrix() {
         assert!(is_home_namespace_ok(false, 19045, false, true, false, true));
+        assert!(is_home_namespace_ok(true, 22000, false, false, false, false));
 
         assert!(is_home_namespace_ok(true, 22631, true, true, true, false));
         assert!(!is_home_namespace_ok(true, 22631, true, true, false, false));
@@ -1605,6 +1656,9 @@ mod tests {
         assert!(!is_gallery_namespace_ok(22631, true, true, false, false));
         assert!(!is_gallery_namespace_ok(26100, true, true, true, false));
         assert!(is_gallery_namespace_ok(26300, true, false, false, false));
+
+        assert!(is_clsid(CLSID_HOME));
+        assert!(!is_clsid("{not-a-valid-guid-with-38-characters!}"));
     }
 
     #[test]

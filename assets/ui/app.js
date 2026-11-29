@@ -32,8 +32,12 @@ const I18N = {
     addCustom: "Добавить",
     win11ClassicTitle: "Классическое контекстное меню Windows 11",
     win11ClassicDesc: "Открывать полное меню сразу по ПКМ (без «Показать дополнительные параметры») · HKCU",
+    win11ClassicExternalLocked: (name, hive) => `Управляется сторонней оболочкой ${name} (${hive}). Тумблер заблокирован, чтобы не нарушить её работу.`,
+    win11ClassicExternalShadow: (name, hive) => `Пустая запись в HKCU сейчас перекрывает ${name} (${hive}). Отключите тумблер и перезапустите Проводник, чтобы вернуть работу ${name}.`,
+    win11ClassicHklmEnforced: "Классическое меню задано системно в HKLM — переключение из HKCU недоступно.",
     win11ClassicEnabled: "Классическое меню включено · перезапустите Проводник",
     win11ClassicDisabled: "Современное меню возвращено · перезапустите Проводник",
+    win11ClassicRestoredExternal: (name) => `Запись HKCU удалена · перезапустите Проводник для возврата ${name}`,
     customWin11Note: "В современном меню Windows 11 статические команды отображаются внутри «Показать дополнительные параметры». Чтобы видеть их сразу по первому ПКМ, включите классическое меню.",
     previewWin11Classic: "Win 11 · Классика",
     customBadge: "Свой",
@@ -52,7 +56,7 @@ const I18N = {
     customFieldExe: "Программа или скрипт",
     customExePlaceholder: "Например: notepad.exe или C:\\Tools\\app.exe",
     customFieldArgs: "Аргументы запуска",
-    customArgsPlaceholder: "Например: \"%1\"",
+    customArgsPlaceholder: "Например: \"%1\" (или оставьте пустым)",
     browse: "Обзор...",
     customSubcommands: "Подкоманды меню",
     customAddSub: "Подкоманда",
@@ -79,16 +83,22 @@ const I18N = {
     customErrTitle: "Укажите название пункта меню.",
     customErrExt: "Укажите корректное расширение файла (например, .jpg).",
     customErrExe: "Укажите исполняемый файл или команду.",
+    customErrExeQuotes: "Путь к программе не должен содержать кавычек внутри — перенесите параметры в поле «Аргументы запуска».",
     customErrPng: "Классическое меню Проводника не поддерживает .png — используйте .ico, .exe или .dll.",
     customErrSubEmpty: "Добавьте хотя бы одну подкоманду.",
     customErrSubMax: "Проводник поддерживает не более 16 подкоманд в одном подменю.",
     customErrSubFields: (n) => `Заполните название и программу для подкоманды #${n}.`,
-    argHintDefault: "Нажмите чип, чтобы вставить плейсхолдер выбранного объекта.",
-    argHintBg: "Для фона папки и Рабочего стола используйте \"%V\" — плейсхолдер %1 в этих областях не работает.",
-    argHintDrive: "Для корня диска \"%1\" раскрывается как C:\\ (завершающий слэш перед кавычкой может экранировать её в некоторых программах).",
-    argHintRecycle: "Корзина — виртуальная папка без пути на диске, поэтому файловые плейсхолдеры здесь не передаются.",
-    chipFile: "Путь к объекту",
+    customErrSubQuotes: (n) => `В подкоманде #${n} уберите кавычки из поля программы и перенесите ключи в «Аргументы».`,
+    argHintFile: "\"%1\" — полный путь к выбранному файлу; \"%W\" — рабочий каталог процесса. Оставьте пустым, чтобы запускать программу без аргументов.",
+    argHintFolder: "\"%1\" — полный путь к выбранной папке; \"%W\" — рабочий каталог процесса. Оставьте пустым, чтобы запускать программу без аргументов.",
+    argHintBg: "\"%V\" — путь к открытой папке (в фоне %1 не передаётся Проводником); \"%W\" — рабочий каталог процесса.",
+    argHintDrive: "\"%1\" и \"%V\" — корень диска (например, C:\\; слэш перед кавычкой может экранировать её в части программ); \"%W\" — рабочий каталог.",
+    argHintRecycle: "Корзина — виртуальная папка без пути на диске, поэтому плейсхолдеры %1 / %V / %W здесь не передаются.",
+    chipFile: "Путь к файлу",
+    chipFolder: "Путь к папке",
+    chipDrive: "Корень диска",
     chipDir: "Текущая папка",
+    chipDriveCur: "Текущий диск",
     chipWorkDir: "Рабочий каталог",
     groupShell: "Классические команды (Shell)",
     groupShellEx: "Расширения оболочки (ShellEx / COM)",
@@ -239,8 +249,12 @@ const I18N = {
     addCustom: "Add",
     win11ClassicTitle: "Windows 11 Classic Context Menu",
     win11ClassicDesc: "Open the full menu directly on right-click (skip \"Show more options\") · HKCU",
+    win11ClassicExternalLocked: (name, hive) => `Managed by ${name} (${hive}). Toggle is locked to avoid breaking it.`,
+    win11ClassicExternalShadow: (name, hive) => `Empty HKCU override is shadowing ${name} (${hive}). Turn this off and restart Explorer to restore ${name}.`,
+    win11ClassicHklmEnforced: "Classic context menu is enforced system-wide in HKLM and cannot be toggled from HKCU.",
     win11ClassicEnabled: "Classic menu enabled · restart Explorer",
     win11ClassicDisabled: "Modern menu restored · restart Explorer",
+    win11ClassicRestoredExternal: (name) => `HKCU override removed · restart Explorer to restore ${name}`,
     customWin11Note: "In Windows 11's modern menu, static commands appear under \"Show more options\". Enable the classic context menu to show them directly on right-click.",
     previewWin11Classic: "Win 11 · Classic",
     customBadge: "Custom",
@@ -259,7 +273,7 @@ const I18N = {
     customFieldExe: "Executable or script",
     customExePlaceholder: "e.g. notepad.exe or C:\\Tools\\app.exe",
     customFieldArgs: "Arguments",
-    customArgsPlaceholder: "e.g. \"%1\"",
+    customArgsPlaceholder: "e.g. \"%1\" (or leave empty)",
     browse: "Browse...",
     customSubcommands: "Submenu commands",
     customAddSub: "Subcommand",
@@ -286,17 +300,23 @@ const I18N = {
     customErrTitle: "Enter a menu label.",
     customErrExt: "Enter a valid file extension (e.g. .jpg).",
     customErrExe: "Specify an executable or command.",
+    customErrExeQuotes: "Executable path must not contain inner quotes — move parameters into Arguments.",
     customErrPng: "Classic Explorer context menus do not support .png icons — use .ico, .exe, or .dll.",
     customErrSubEmpty: "Add at least one subcommand.",
     customErrSubMax: "Explorer supports at most 16 subcommands per cascade menu.",
     customErrSubFields: (n) => `Fill in title and executable for subcommand #${n}.`,
-    argHintDefault: "Click a chip to insert the selected item placeholder.",
-    argHintBg: "For Folder Background and Desktop, use \"%V\" — %1 is not populated in background scopes.",
-    argHintDrive: "For drive roots, \"%1\" expands to C:\\ (a trailing backslash before a quote can escape it in some apps).",
-    argHintRecycle: "Recycle Bin is a virtual folder with no filesystem path, so path placeholders are not passed.",
-    chipFile: "Selected path",
+    customErrSubQuotes: (n) => `Remove inner quotes from subcommand #${n} executable and move flags into Arguments.`,
+    argHintFile: "\"%1\" — full path to the selected file; \"%W\" — process working directory. Leave empty to launch without arguments.",
+    argHintFolder: "\"%1\" — full path to the selected folder; \"%W\" — process working directory. Leave empty to launch without arguments.",
+    argHintBg: "\"%V\" — current open folder path (%1 is not populated on background clicks); \"%W\" — process working directory.",
+    argHintDrive: "\"%1\" and \"%V\" — drive root (e.g. C:\\; a trailing backslash before a quote can escape it in some apps); \"%W\" — working directory.",
+    argHintRecycle: "Recycle Bin is a virtual folder with no filesystem path, so %1 / %V / %W placeholders are not passed.",
+    chipFile: "File path",
+    chipFolder: "Folder path",
+    chipDrive: "Drive root",
     chipDir: "Current folder",
-    chipWorkDir: "Working directory",
+    chipDriveCur: "Current drive",
+    chipWorkDir: "Working dir",
     groupShell: "Static Commands (Shell)",
     groupShellEx: "Shell Extensions (ShellEx / COM)",
     groupWin11: "Windows 11 Modern Menu (MSIX)",
@@ -486,6 +506,8 @@ const ctxList = document.getElementById("ctx-list");
 const btnAddCustom = document.getElementById("btn-add-custom");
 const btnRefreshCtx = document.getElementById("btn-refresh-ctx");
 const win11ClassicBar = document.getElementById("win11-classic-bar");
+const win11ClassicBadge = document.getElementById("win11-classic-badge");
+const win11ClassicDesc = document.getElementById("win11-classic-desc");
 const win11ClassicToggle = document.getElementById("win11-classic-toggle");
 const btnShiftPreview = document.getElementById("btn-shift-preview");
 const mockMenu = document.getElementById("mock-menu");
@@ -542,6 +564,7 @@ const customArgHint = document.getElementById("custom-arg-hint");
 const customSubmenuSection = document.getElementById("custom-submenu-section");
 const customSubCount = document.getElementById("custom-sub-count");
 const btnAddSubcommand = document.getElementById("btn-add-subcommand");
+const customSubArgHint = document.getElementById("custom-sub-arg-hint");
 const customSubList = document.getElementById("custom-sub-list");
 const customPosButtons = [...document.querySelectorAll("#custom-pos-seg button")];
 const customPosThumb = document.getElementById("custom-pos-thumb");
@@ -558,6 +581,25 @@ const views = {
   settings: document.getElementById("view-settings")
 };
 
+function normalizeClassicStatus(raw, fallbackEnabled) {
+  if (raw && typeof raw === "object") {
+    return {
+      enabled: Boolean(raw.enabled),
+      blocked_by_external: Boolean(raw.blocked_by_external),
+      external_handler_name: raw.external_handler_name || null,
+      external_handler_path: raw.external_handler_path || null,
+      external_handler_hive: raw.external_handler_hive || null
+    };
+  }
+  return {
+    enabled: Boolean(fallbackEnabled),
+    blocked_by_external: false,
+    external_handler_name: null,
+    external_handler_path: null,
+    external_handler_hive: null
+  };
+}
+
 let activeTab = "context";
 let activeScope = "all_files";
 let settingsOpen = false;
@@ -570,7 +612,8 @@ let isCleaningOrphans = false;
 let isNavBusy = false;
 let isRestartingExplorer = false;
 let needsExplorerRestart = false;
-let win11ClassicMenu = Boolean(STATE.win11_classic_menu);
+let win11ClassicStatus = normalizeClassicStatus(STATE.win11_classic_status, STATE.win11_classic_menu);
+let win11ClassicMenu = win11ClassicStatus.enabled;
 let isTogglingWin11Classic = false;
 let toastTimer = null;
 
@@ -583,11 +626,13 @@ let expandedIds = new Set();
 let expandedNavIds = new Set();
 let pendingHklm = new Map();
 let busyIds = new Set();
+let busyDeleteByPath = new Map();
 let busyNavIds = new Set();
 let pendingConfirmAction = null;
 
 let customDraft = null;
 let isCustomSaving = false;
+let isCustomLoading = false;
 let seqCounter = 1;
 let pendingPick = null;
 const pendingIconRequests = new Map();
@@ -607,7 +652,8 @@ function escapeHtml(str) {
     .replace(/&/g, "&amp;")
     .replace(/</g, "&lt;")
     .replace(/>/g, "&gt;")
-    .replace(/"/g, "&quot;");
+    .replace(/"/g, "&quot;")
+    .replace(/'/g, "&#39;");
 }
 
 function resolvedLang() {
@@ -619,6 +665,10 @@ function tr() {
   return I18N[resolvedLang()];
 }
 
+function formatHiveLabel(hive) {
+  return hive === "hklm" ? "HKLM" : "HKCU";
+}
+
 function resolvedPreviewWin11() {
   if (config.preview_style === "win11") return true;
   if (config.preview_style === "win10") return false;
@@ -627,12 +677,54 @@ function resolvedPreviewWin11() {
 
 function renderWin11ClassicBar() {
   if (!win11ClassicBar || !win11ClassicToggle) return;
+  const t = tr();
+  const st = win11ClassicStatus;
   win11ClassicBar.hidden = !STATE.is_win11;
   win11ClassicBar.classList.toggle("busy-item", isTogglingWin11Classic);
-  win11ClassicToggle.checked = win11ClassicMenu;
-  win11ClassicToggle.disabled = isTogglingWin11Classic;
+
+  const hasExternal = Boolean(st.external_handler_name);
+  const hive = formatHiveLabel(st.external_handler_hive);
+  const locked = Boolean(st.blocked_by_external);
+  const shadowing = !locked && st.enabled && hasExternal;
+
+  win11ClassicBar.classList.toggle("external-locked", locked || shadowing);
+  win11ClassicToggle.checked = st.enabled;
+  win11ClassicToggle.disabled = isTogglingWin11Classic || locked;
+
+  if (win11ClassicBadge) {
+    if (hasExternal) {
+      win11ClassicBadge.hidden = false;
+      win11ClassicBadge.textContent = `${st.external_handler_name} (${hive})`;
+      win11ClassicBadge.title = st.external_handler_path || "";
+    } else if (locked) {
+      win11ClassicBadge.hidden = false;
+      win11ClassicBadge.textContent = hive;
+      win11ClassicBadge.title = "";
+    } else {
+      win11ClassicBadge.hidden = true;
+      win11ClassicBadge.textContent = "";
+      win11ClassicBadge.title = "";
+    }
+  }
+
+  if (win11ClassicDesc) {
+    if (locked && hasExternal) {
+      win11ClassicDesc.textContent = t.win11ClassicExternalLocked(st.external_handler_name, hive);
+      win11ClassicDesc.title = st.external_handler_path || "";
+    } else if (locked) {
+      win11ClassicDesc.textContent = t.win11ClassicHklmEnforced;
+      win11ClassicDesc.title = "";
+    } else if (shadowing) {
+      win11ClassicDesc.textContent = t.win11ClassicExternalShadow(st.external_handler_name, hive);
+      win11ClassicDesc.title = st.external_handler_path || "";
+    } else {
+      win11ClassicDesc.textContent = t.win11ClassicDesc;
+      win11ClassicDesc.title = "";
+    }
+  }
+
   if (customWin11Note) {
-    customWin11Note.hidden = !(STATE.is_win11 && !win11ClassicMenu);
+    customWin11Note.hidden = !(STATE.is_win11 && !st.enabled && !hasExternal);
   }
 }
 
@@ -644,7 +736,7 @@ function showToast(text, isError = false) {
   toastTextEl.textContent = text;
   toastEl.classList.add("visible");
   clearTimeout(toastTimer);
-  toastTimer = setTimeout(() => toastEl.classList.remove("visible"), isError ? 3200 : 2100);
+  toastTimer = setTimeout(() => toastEl.classList.remove("visible"), isError ? 3400 : 2100);
 }
 
 function saveConfig() {
@@ -717,12 +809,23 @@ function formatRegValue(val) {
 function isPngIconPath(raw) {
   let s = String(raw || "").trim();
   if (s.startsWith("@")) s = s.slice(1).trim();
+  if (s.startsWith('"') && s.endsWith('"') && s.length >= 2) {
+    s = s.slice(1, -1).trim();
+  }
   const commaIdx = s.lastIndexOf(",");
   if (commaIdx > 0 && /^-?\d+$/.test(s.slice(commaIdx + 1).trim())) {
     s = s.slice(0, commaIdx).trim();
   }
   s = s.replace(/^"+|"+$/g, "");
   return /\.png$/i.test(s);
+}
+
+function hasInnerQuotes(raw) {
+  let s = String(raw || "").trim();
+  if (s.startsWith('"') && s.endsWith('"') && s.length >= 2) {
+    s = s.slice(1, -1);
+  }
+  return s.includes('"');
 }
 
 function defaultArgForScope(scopeVal) {
@@ -736,20 +839,26 @@ function scopeArgChips(scopeVal) {
   if (scopeVal === "recycle_bin") return [];
   if (scopeVal === "directory_background" || scopeVal === "desktop_background") {
     return [
-      { token: "\"%V\"", title: t.chipDir },
-      { token: "\"%W\"", title: t.chipWorkDir }
+      { token: "\"%V\"", label: t.chipDir },
+      { token: "\"%W\"", label: t.chipWorkDir }
     ];
   }
   if (scopeVal === "drive") {
     return [
-      { token: "\"%1\"", title: t.chipFile },
-      { token: "\"%V\"", title: t.chipDir },
-      { token: "\"%W\"", title: t.chipWorkDir }
+      { token: "\"%1\"", label: t.chipDrive },
+      { token: "\"%V\"", label: t.chipDriveCur },
+      { token: "\"%W\"", label: t.chipWorkDir }
+    ];
+  }
+  if (scopeVal === "directory") {
+    return [
+      { token: "\"%1\"", label: t.chipFolder },
+      { token: "\"%W\"", label: t.chipWorkDir }
     ];
   }
   return [
-    { token: "\"%1\"", title: t.chipFile },
-    { token: "\"%W\"", title: t.chipWorkDir }
+    { token: "\"%1\"", label: t.chipFile },
+    { token: "\"%W\"", label: t.chipWorkDir }
   ];
 }
 
@@ -758,7 +867,8 @@ function scopeArgHintText(scopeVal) {
   if (scopeVal === "directory_background" || scopeVal === "desktop_background") return t.argHintBg;
   if (scopeVal === "drive") return t.argHintDrive;
   if (scopeVal === "recycle_bin") return t.argHintRecycle;
-  return t.argHintDefault;
+  if (scopeVal === "directory") return t.argHintFolder;
+  return t.argHintFile;
 }
 
 function insertTokenAtCursor(input, token) {
@@ -835,10 +945,14 @@ function renderCustomArgHelpers() {
   if (!customDraft) return;
   const scopeVal = customScopeSelect.value;
   const chips = scopeArgChips(scopeVal);
+  const hint = scopeArgHintText(scopeVal);
   customArgChips.innerHTML = chips.map((c) => `
-    <button type="button" class="arg-chip" data-arg-token="${escapeHtml(c.token)}" title="${escapeHtml(c.title)}">${escapeHtml(c.token)}</button>
+    <button type="button" class="arg-chip" data-arg-token="${escapeHtml(c.token)}" title="${escapeHtml(c.token)} — ${escapeHtml(c.label)}"><code>${escapeHtml(c.token)}</code><span>${escapeHtml(c.label)}</span></button>
   `).join("");
-  customArgHint.textContent = scopeArgHintText(scopeVal);
+  customArgHint.textContent = hint;
+  if (customSubArgHint) {
+    customSubArgHint.textContent = hint;
+  }
 }
 
 function renderCustomSubcommands() {
@@ -847,7 +961,8 @@ function renderCustomSubcommands() {
   const list = customDraft.subcommands;
   customSubCount.textContent = `${list.length} / ${MAX_SUBCOMMANDS}`;
   btnAddSubcommand.disabled = isCustomSaving || list.length >= MAX_SUBCOMMANDS;
-  const primaryArg = defaultArgForScope(customScopeSelect.value);
+  const chips = scopeArgChips(customScopeSelect.value);
+  const primaryChip = chips[0] || null;
 
   customSubList.innerHTML = list.map((sub, idx) => {
     const num = String(idx + 1).padStart(2, "0");
@@ -870,7 +985,7 @@ function renderCustomSubcommands() {
           </div>
           <div class="input-group">
             <input type="text" class="field-input field-mono" data-sub-field="arguments" value="${escapeHtml(sub.arguments)}" placeholder="${escapeHtml(t.customSubArgsPh)}" />
-            ${primaryArg ? `<button type="button" class="arg-chip" data-sub-arg="${escapeHtml(primaryArg)}">${escapeHtml(primaryArg)}</button>` : ""}
+            ${primaryChip ? `<button type="button" class="arg-chip" data-sub-arg="${escapeHtml(primaryChip.token)}" title="${escapeHtml(primaryChip.token)} — ${escapeHtml(primaryChip.label)}"><code>${escapeHtml(primaryChip.token)}</code></button>` : ""}
           </div>
         </div>
         <div class="input-group">
@@ -962,7 +1077,9 @@ function openCustomModal(spec) {
   customArgsInput.placeholder = t.customArgsPlaceholder;
   customExtendedCheck.checked = customDraft.extended;
   if (customWin11Note) {
-    customWin11Note.hidden = !(STATE.is_win11 && !win11ClassicMenu);
+    customWin11Note.hidden = !(
+      STATE.is_win11 && !win11ClassicStatus.enabled && !win11ClassicStatus.external_handler_name
+    );
   }
   setSegmented(customPosButtons, customPosThumb, customDraft.position, "pos");
   btnCustomSave.disabled = false;
@@ -1046,6 +1163,10 @@ function buildValidatedCustomSpec() {
         showCustomError(t.customErrSubFields(i + 1));
         return null;
       }
+      if (hasInnerQuotes(subExe)) {
+        showCustomError(t.customErrSubQuotes(i + 1));
+        return null;
+      }
       if (subIcon && isPngIconPath(subIcon)) {
         showCustomError(t.customErrPng);
         return null;
@@ -1061,6 +1182,11 @@ function buildValidatedCustomSpec() {
     executable = customExeInput.value.trim();
     if (!executable) {
       showCustomError(t.customErrExe);
+      customExeInput.focus();
+      return null;
+    }
+    if (hasInnerQuotes(executable)) {
+      showCustomError(t.customErrExeQuotes);
       customExeInput.focus();
       return null;
     }
@@ -1293,7 +1419,7 @@ function renderItemBlock(item) {
       ? t.riskCaution
       : t.riskSafe;
 
-  const hiveLabel = item.hive === "hklm" ? "HKLM" : "HKCU";
+  const hiveLabel = formatHiveLabel(item.hive);
   const sharedOther = (item.shared_scopes || []).filter((s) => s !== activeScope);
   const sharedHtml = sharedOther.length > 0
     ? `<div class="item-shared">${escapeHtml(t.sharedPrefix)} ${escapeHtml(sharedOther.map(s => t.scopesMap[s] || s).join(", "))}</div>`
@@ -1370,7 +1496,7 @@ function renderOrphanBlockedCard() {
       : t.orphanBlockedClean;
 
   const rows = orphanedBlocked.map((e) => {
-    const hive = e.hive === "hklm" ? "HKLM" : "HKCU";
+    const hive = formatHiveLabel(e.hive);
     const note = e.value_data ? `<div class="diag-item-detail">${escapeHtml(e.value_data)}</div>` : "";
     return `
       <div class="diag-item">
@@ -1423,9 +1549,11 @@ function renderContextList() {
     return hay.includes(query);
   });
 
-  ctxStats.textContent = hiddenCritical > 0
+  const statsLabel = hiddenCritical > 0
     ? `${filtered.length} · ${t.hiddenCritical(hiddenCritical)}`
     : String(filtered.length);
+  ctxStats.textContent = statsLabel;
+  ctxStats.title = statsLabel;
 
   const orphanBanner = !query ? renderOrphanBlockedCard() : "";
 
@@ -1809,7 +1937,7 @@ function renderBackupDiff() {
 
   bakDiffCount.textContent = t.bakEntriesCount(snap.entries.length);
   bakDiffStage.innerHTML = snap.entries.map((e) => {
-    const hive = e.hive === "hklm" ? "HKLM" : "HKCU";
+    const hive = formatHiveLabel(e.hive);
     const valName = e.value_name === "" ? t.valDefaultName : e.value_name;
     return `
       <div class="diff-card">
@@ -1945,6 +2073,7 @@ function openDeleteCustomConfirm(item) {
     t.deleteCustomModalDesc,
     () => {
       busyIds.add(item.id);
+      busyDeleteByPath.set(item.registry_path, item.id);
       renderContextList();
       post({ type: "delete_custom_item", registry_path: item.registry_path });
     }
@@ -1961,8 +2090,12 @@ window.__onContextItems = (payload) => {
   isScanning = false;
   currentItems = Array.isArray(payload.items) ? payload.items : [];
   orphanedBlocked = Array.isArray(payload.orphaned_blocked) ? payload.orphaned_blocked : [];
-  if (!isTogglingWin11Classic && typeof payload.win11_classic_menu === "boolean") {
-    win11ClassicMenu = payload.win11_classic_menu;
+  if (!isTogglingWin11Classic) {
+    win11ClassicStatus = normalizeClassicStatus(
+      payload.win11_classic_status,
+      typeof payload.win11_classic_menu === "boolean" ? payload.win11_classic_menu : win11ClassicMenu
+    );
+    win11ClassicMenu = win11ClassicStatus.enabled;
     renderWin11ClassicBar();
   }
   renderContextList();
@@ -1971,9 +2104,11 @@ window.__onContextItems = (payload) => {
 window.__onWin11ClassicMenuToggled = (res) => {
   const t = tr();
   isTogglingWin11Classic = false;
-  if (typeof res.enabled === "boolean") {
-    win11ClassicMenu = res.enabled;
-  }
+  win11ClassicStatus = normalizeClassicStatus(
+    res.status,
+    typeof res.enabled === "boolean" ? res.enabled : win11ClassicMenu
+  );
+  win11ClassicMenu = win11ClassicStatus.enabled;
   renderWin11ClassicBar();
   renderPreview();
 
@@ -1988,7 +2123,11 @@ window.__onWin11ClassicMenuToggled = (res) => {
   }
 
   if (res.applied_count > 0) {
-    showToast(win11ClassicMenu ? t.win11ClassicEnabled : t.win11ClassicDisabled);
+    if (!win11ClassicMenu && win11ClassicStatus.external_handler_name) {
+      showToast(t.win11ClassicRestoredExternal(win11ClassicStatus.external_handler_name));
+    } else {
+      showToast(win11ClassicMenu ? t.win11ClassicEnabled : t.win11ClassicDisabled);
+    }
   }
   post({ type: "list_backups" });
 };
@@ -2057,6 +2196,7 @@ window.__onIconPreview = (payload) => {
 };
 
 window.__onCustomItemLoaded = (payload) => {
+  isCustomLoading = false;
   if (!payload.ok || !payload.spec) {
     showToast(payload.error || tr().applyError, true);
     return;
@@ -2071,7 +2211,13 @@ window.__onCustomActionFinished = (res) => {
   btnCustomSave.textContent = t.save;
 
   if (res.action === "delete") {
-    busyIds.clear();
+    if (res.registry_path && busyDeleteByPath.has(res.registry_path)) {
+      busyIds.delete(busyDeleteByPath.get(res.registry_path));
+      busyDeleteByPath.delete(res.registry_path);
+    } else {
+      busyDeleteByPath.forEach((id) => busyIds.delete(id));
+      busyDeleteByPath.clear();
+    }
   }
 
   if (!res.ok) {
@@ -2269,7 +2415,8 @@ window.__setMaximized = (max) => {
   iconMax.innerHTML = isMaximized
     ? '<rect x="5" y="8" width="11" height="11" rx="1.8" /><path d="M8 8V6.5A1.5 1.5 0 0 1 9.5 5H17.5A1.5 1.5 0 0 1 19 6.5V14.5A1.5 1.5 0 0 1 17.5 16H16" />'
     : '<rect x="5" y="5" width="14" height="14" rx="2" />';
-  applyTranslations();
+  const t = tr();
+  btnMax.title = isMaximized ? t.restore : t.maximize;
 };
 
 titlebar.addEventListener("mousedown", (e) => {
@@ -2324,9 +2471,14 @@ scopeButtons.forEach((btn) => btn.addEventListener("click", () => {
 }));
 
 function triggerExtScan() {
-  const raw = extInput.value.trim().toLowerCase();
+  const raw = extInput.value.trim().toLowerCase().replace(/^\.+/, "");
   if (!raw) return;
-  const norm = raw.startsWith(".") ? raw : `.${raw}`;
+  if (raw.length > 32 || !/^[a-z0-9_+-]+$/.test(raw)) {
+    showToast(tr().customErrExt, true);
+    extInput.focus();
+    return;
+  }
+  const norm = `.${raw}`;
   extInput.value = norm;
   requestScan(`ext:${norm}`);
 }
@@ -2342,7 +2494,10 @@ btnAddCustom.addEventListener("click", () => openCustomModal({ scope: activeScop
 
 if (win11ClassicToggle) {
   win11ClassicToggle.addEventListener("change", () => {
-    if (isTogglingWin11Classic) return;
+    if (isTogglingWin11Classic || win11ClassicStatus.blocked_by_external) {
+      win11ClassicToggle.checked = win11ClassicStatus.enabled;
+      return;
+    }
     const nextEnable = win11ClassicToggle.checked;
     isTogglingWin11Classic = true;
     win11ClassicBar.classList.add("busy-item");
@@ -2383,6 +2538,8 @@ ctxList.addEventListener("click", (e) => {
   }
   const editBtn = e.target.closest("[data-edit-custom]");
   if (editBtn) {
+    if (isCustomLoading) return;
+    isCustomLoading = true;
     post({ type: "get_custom_item", registry_path: editBtn.dataset.editCustom });
     return;
   }

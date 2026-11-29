@@ -1,4 +1,4 @@
-use crate::expand_env_vars;
+use crate::{expand_env_vars, resolve_mui_string};
 use core::ffi::c_void;
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -46,6 +46,11 @@ fn to_wide(s: &str) -> Vec<u16> {
 
 fn parse_icon_location(raw: &str) -> Option<(String, i32)> {
     let mut s = raw.trim();
+    let resolved_buf;
+    if s.starts_with("@{") {
+        resolved_buf = resolve_mui_string(s);
+        s = resolved_buf.trim();
+    }
     if let Some(rest) = s.strip_prefix('@') {
         s = rest.trim();
     }
@@ -172,6 +177,11 @@ fn resolve_mrt_png(base_path: &Path) -> Option<PathBuf> {
 }
 
 fn read_png_bytes(path: &Path) -> Option<Vec<u8>> {
+    const MAX_PNG_BYTES: u64 = 2 * 1024 * 1024;
+    let meta = fs::metadata(path).ok()?;
+    if meta.len() > MAX_PNG_BYTES {
+        return None;
+    }
     let bytes = fs::read(path).ok()?;
     if bytes.len() > PNG_MAGIC.len() && bytes[..PNG_MAGIC.len()] == PNG_MAGIC {
         Some(bytes)
@@ -273,8 +283,8 @@ fn read_reg_default_string(root: HKEY, subkey: &str) -> Option<String> {
                 .chunks_exact(2)
                 .map(|c| u16::from_le_bytes([c[0], c[1]]))
                 .collect();
-            while units.last() == Some(&0) {
-                units.pop();
+            if let Some(pos) = units.iter().position(|&c| c == 0) {
+                units.truncate(pos);
             }
             let raw = String::from_utf16_lossy(&units);
             let expanded = expand_env_vars(raw.trim().trim_matches('"'));
@@ -300,7 +310,7 @@ fn read_reg_default_string(root: HKEY, subkey: &str) -> Option<String> {
 fn file_exists_safe(path: &Path) -> bool {
     match fs::symlink_metadata(path) {
         Ok(meta) => !meta.is_dir(),
-        Err(e) => e.kind() != std::io::ErrorKind::NotFound,
+        Err(e) => matches!(e.raw_os_error(), Some(5 | 32 | 33 | 1920)),
     }
 }
 
@@ -482,7 +492,7 @@ fn hicon_to_png(hicon: HICON) -> Option<Vec<u8>> {
             if got > 0 && bm.bmWidth > 0 && bm.bmHeight > 0 && bm.bmWidth <= 256 && bm.bmHeight <= 256 {
                 let w = bm.bmWidth;
                 let h = bm.bmHeight;
-                let mut bmi = BITMAPINFO {
+                let make_bmi = || BITMAPINFO {
                     bmiHeader: BITMAPINFOHEADER {
                         biSize: core::mem::size_of::<BITMAPINFOHEADER>() as u32,
                         biWidth: w,
@@ -503,6 +513,7 @@ fn hicon_to_png(hicon: HICON) -> Option<Vec<u8>> {
                         rgbReserved: 0,
                     }],
                 };
+                let mut bmi = make_bmi();
 
                 let pixel_count = (w * h) as usize;
                 let mut bgra = vec![0u8; pixel_count * 4];
@@ -523,20 +534,27 @@ fn hicon_to_png(hicon: HICON) -> Option<Vec<u8>> {
 
                 if lines > 0 {
                     let has_alpha = bgra.chunks_exact(4).any(|px| px[3] != 0);
-                    if !has_alpha && !info.hbmMask.is_null() && !hdc.is_null() {
-                        let mut mask = vec![0u8; pixel_count * 4];
-                        let mask_lines = GetDIBits(
-                            hdc,
-                            info.hbmMask,
-                            0,
-                            h as u32,
-                            mask.as_mut_ptr() as *mut c_void,
-                            &mut bmi,
-                            DIB_RGB_COLORS,
-                        );
-                        if mask_lines > 0 {
-                            for (px, m) in bgra.chunks_exact_mut(4).zip(mask.chunks_exact(4)) {
-                                px[3] = if m[0] == 0 { 255 } else { 0 };
+                    if !has_alpha {
+                        if !info.hbmMask.is_null() && !hdc.is_null() {
+                            let mut mask = vec![0u8; pixel_count * 4];
+                            let mut mask_bmi = make_bmi();
+                            let mask_lines = GetDIBits(
+                                hdc,
+                                info.hbmMask,
+                                0,
+                                h as u32,
+                                mask.as_mut_ptr() as *mut c_void,
+                                &mut mask_bmi,
+                                DIB_RGB_COLORS,
+                            );
+                            if mask_lines > 0 {
+                                for (px, m) in bgra.chunks_exact_mut(4).zip(mask.chunks_exact(4)) {
+                                    px[3] = if m[0] == 0 { 255 } else { 0 };
+                                }
+                            } else {
+                                for px in bgra.chunks_exact_mut(4) {
+                                    px[3] = 255;
+                                }
                             }
                         } else {
                             for px in bgra.chunks_exact_mut(4) {
@@ -668,5 +686,12 @@ mod tests {
         assert_eq!(extracted[8], 2);
 
         let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn binary_exists_rejects_invalid_and_missing_paths() {
+        assert!(binary_exists("cmd.exe"));
+        assert!(!binary_exists(r"C:\NonExistent_ShellTuneJ_Dir\missing.exe"));
+        assert!(!binary_exists(r"C:\Bad<>Path\tool.exe"));
     }
 }

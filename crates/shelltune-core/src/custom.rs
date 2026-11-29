@@ -90,12 +90,28 @@ fn string_reg_value(s: &str) -> RegValueSnapshot {
     }
 }
 
+fn normalize_executable(raw: &str) -> Result<String, String> {
+    let mut exe = raw.trim();
+    if exe.starts_with('"') && exe.ends_with('"') && exe.len() >= 2 {
+        exe = &exe[1..exe.len() - 1];
+    }
+    if exe.is_empty() {
+        return Err("Executable or command cannot be empty".to_string());
+    }
+    if exe.contains('"') {
+        return Err(
+            "Executable path must not contain quotes; move parameters into Arguments".to_string(),
+        );
+    }
+    Ok(exe.to_string())
+}
+
 fn format_command_line(executable: &str, arguments: &str) -> String {
     let mut exe = executable.trim();
     if exe.starts_with('"') && exe.ends_with('"') && exe.len() >= 2 {
         exe = &exe[1..exe.len() - 1];
     }
-    let quoted = if exe.contains(char::is_whitespace) {
+    let quoted = if exe.contains(char::is_whitespace) || contains_env_var(exe) {
         format!("\"{exe}\"")
     } else {
         exe.to_string()
@@ -134,7 +150,10 @@ fn validate_icon_value(raw: &str) -> Result<Option<String>, String> {
     if trimmed.is_empty() {
         return Ok(None);
     }
-    let mut path_part = trimmed;
+    let mut path_part = trimmed.strip_prefix('@').map(str::trim).unwrap_or(trimmed);
+    if path_part.starts_with('"') && path_part.ends_with('"') && path_part.len() >= 2 {
+        path_part = &path_part[1..path_part.len() - 1];
+    }
     if let Some((left, right)) = path_part.rsplit_once(',') {
         if right.trim().parse::<i32>().is_ok() {
             path_part = left.trim();
@@ -317,20 +336,20 @@ fn ensure_existing_managed_item(registry_path: &str) -> Result<(String, String),
     }
 }
 
-fn allocate_custom_key_path(scope_root: &str, title: &str) -> String {
+fn allocate_custom_key_path(scope_root: &str, title: &str) -> Result<String, String> {
     let base_slug = slugify(title, 32);
     let shell_prefix = format!(r"Software\Classes\{scope_root}\shell");
     let first = format!(r"{shell_prefix}\{CUSTOM_KEY_PREFIX}{base_slug}");
     if !hkcu_subkey_exists(&first) {
-        return first;
+        return Ok(first);
     }
     for n in 2..=999 {
         let candidate = format!(r"{shell_prefix}\{CUSTOM_KEY_PREFIX}{base_slug}_{n}");
         if !hkcu_subkey_exists(&candidate) {
-            return candidate;
+            return Ok(candidate);
         }
     }
-    format!(r"{shell_prefix}\{CUSTOM_KEY_PREFIX}{base_slug}_x")
+    Err("Too many custom items with the same name in this scope".to_string())
 }
 
 fn collect_existing_tree_values(subkey: &str, out: &mut Vec<(String, String)>) {
@@ -338,12 +357,18 @@ fn collect_existing_tree_values(subkey: &str, out: &mut Vec<(String, String)>) {
     let Ok(key) = hkcu.open_subkey_with_flags(subkey, KEY_READ) else {
         return;
     };
-    for child in key.enum_keys().flatten() {
+    let children: Vec<String> = key.enum_keys().flatten().collect();
+    for child in &children {
         let child_path = format!(r"{subkey}\{child}");
         collect_existing_tree_values(&child_path, out);
     }
-    for (val_name, _) in key.enum_values().flatten() {
-        out.push((subkey.to_string(), val_name));
+    let values: Vec<String> = key.enum_values().flatten().map(|(name, _)| name).collect();
+    if values.is_empty() && children.is_empty() {
+        out.push((subkey.to_string(), String::new()));
+    } else {
+        for val_name in values {
+            out.push((subkey.to_string(), val_name));
+        }
     }
 }
 
@@ -444,13 +469,12 @@ pub fn build_save_custom_item_plan(
             if sub.title.trim().is_empty() {
                 return Err(format!("Subcommand #{} title cannot be empty", idx + 1));
             }
-            if sub.executable.trim().is_empty() {
-                return Err(format!("Subcommand #{} executable cannot be empty", idx + 1));
-            }
+            normalize_executable(&sub.executable)
+                .map_err(|e| format!("Subcommand #{}: {e}", idx + 1))?;
             validate_icon_value(&sub.icon)?;
         }
-    } else if spec.executable.trim().is_empty() {
-        return Err("Executable or command cannot be empty".to_string());
+    } else {
+        normalize_executable(&spec.executable)?;
     }
 
     let old_path = match spec
@@ -472,10 +496,10 @@ pub fn build_save_custom_item_plan(
         if old_scope_root.eq_ignore_ascii_case(&scope_root) {
             existing.clone()
         } else {
-            allocate_custom_key_path(&scope_root, title)
+            allocate_custom_key_path(&scope_root, title)?
         }
     } else {
-        allocate_custom_key_path(&scope_root, title)
+        allocate_custom_key_path(&scope_root, title)?
     };
 
     let mut desired: BTreeMap<(String, String), (String, String, RegValueSnapshot)> =
@@ -873,5 +897,13 @@ mod tests {
 
         let _ = hkcu.delete_subkey_all(&sfa_root);
         let _ = fs::remove_dir_all(&backups_dir);
+    }
+
+    #[test]
+    fn quotes_env_var_executable_and_rejects_quoted_png_and_inner_quotes() {
+        let cmd = format_command_line(r"%ProgramFiles%\App\tool.exe", "\"%1\"");
+        assert_eq!(cmd, r#""%ProgramFiles%\App\tool.exe" "%1""#);
+        assert!(normalize_executable(r#""C:\App\tool.exe" --arg"#).is_err());
+        assert!(validate_icon_value(r#""C:\icons\pic.png,0""#).is_err());
     }
 }

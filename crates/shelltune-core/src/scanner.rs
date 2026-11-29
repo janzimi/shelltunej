@@ -183,6 +183,15 @@ fn normalize_extension(ext: &str) -> String {
 
 fn resolve_extension_roots(ext: &str) -> Vec<String> {
     let norm = normalize_extension(ext);
+    let body = norm.strip_prefix('.').unwrap_or("");
+    if body.is_empty()
+        || body.len() > 32
+        || !body
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || matches!(c, '_' | '-' | '+'))
+    {
+        return Vec::new();
+    }
     let mut roots = vec![norm.clone()];
     let mut seen = HashSet::new();
     seen.insert(norm.to_ascii_lowercase());
@@ -253,15 +262,30 @@ fn read_blocked_set(hive: RegistryHive) -> HashSet<String> {
 }
 
 fn is_clsid(s: &str) -> bool {
-    s.len() == 38 && s.starts_with('{') && s.ends_with('}')
+    let bytes = s.as_bytes();
+    if bytes.len() != 38 || bytes[0] != b'{' || bytes[37] != b'}' {
+        return false;
+    }
+    for (i, &b) in bytes[1..37].iter().enumerate() {
+        if matches!(i, 8 | 13 | 18 | 23) {
+            if b != b'-' {
+                return false;
+            }
+        } else if !b.is_ascii_hexdigit() {
+            return false;
+        }
+    }
+    true
 }
 
 fn is_clsid_registered(clsid: &str) -> bool {
     let clsid_path = format!(r"Software\Classes\CLSID\{clsid}");
+    let wow64_path = format!(r"Software\Classes\WOW6432Node\CLSID\{clsid}");
     let packaged_path = format!(r"Software\Classes\PackagedCom\ClassIndex\{clsid}");
     for hive in [RegistryHive::Hkcu, RegistryHive::Hklm] {
         let root = hive.root_key();
         if root.open_subkey_with_flags(&clsid_path, KEY_READ).is_ok()
+            || root.open_subkey_with_flags(&wow64_path, KEY_READ).is_ok()
             || root.open_subkey_with_flags(&packaged_path, KEY_READ).is_ok()
         {
             return true;
@@ -277,9 +301,11 @@ pub fn scan_orphaned_blocked_clsids() -> Vec<OrphanBlockedEntry> {
             continue;
         };
         for (name, _) in key.enum_values().flatten() {
-            let trimmed = name.trim();
-            let norm = trimmed.to_ascii_uppercase();
-            if !is_clsid(&norm) || is_clsid_registered(&norm) {
+            if !is_clsid(&name) {
+                continue;
+            }
+            let norm = name.to_ascii_uppercase();
+            if is_clsid_registered(&norm) {
                 continue;
             }
             let value_data = key
@@ -289,7 +315,7 @@ pub fn scan_orphaned_blocked_clsids() -> Vec<OrphanBlockedEntry> {
                 .to_string();
             orphans.push(OrphanBlockedEntry {
                 hive,
-                clsid: trimmed.to_string(),
+                clsid: name,
                 value_data,
                 requires_elevation: hive == RegistryHive::Hklm,
             });
@@ -320,21 +346,65 @@ fn clean_menu_title(raw: &str) -> String {
     out.trim().to_string()
 }
 
+fn shared_scopes_for_root(scope_root: &str) -> Vec<String> {
+    match scope_root.to_ascii_lowercase().as_str() {
+        "allfilesystemobjects" => vec![
+            "all_files".to_string(),
+            "directory".to_string(),
+            "drive".to_string(),
+        ],
+        "folder" => vec!["directory".to_string(), "drive".to_string()],
+        r"directory\background" => vec![
+            "directory_background".to_string(),
+            "desktop_background".to_string(),
+        ],
+        _ => Vec::new(),
+    }
+}
+
 fn extract_exe_from_command(cmd: &str) -> Option<String> {
     let trimmed = cmd.trim();
     if trimmed.is_empty() {
         return None;
     }
-    let candidate = if let Some(rest) = trimmed.strip_prefix('"') {
-        rest.split('"').next().unwrap_or("")
-    } else {
-        trimmed.split_whitespace().next().unwrap_or("")
-    };
-    let clean = candidate.trim();
-    if clean.is_empty() {
+
+    if let Some(rest) = trimmed.strip_prefix('"') {
+        let candidate = rest.split('"').next().unwrap_or("").trim();
+        if candidate.is_empty() {
+            return None;
+        }
+        let expanded = expand_env_vars(candidate);
+        let clean = expanded.trim();
+        if clean.is_empty() || clean.starts_with('%') {
+            return None;
+        }
+        return Some(clean.to_string());
+    }
+
+    let expanded = expand_env_vars(trimmed);
+    let clean = expanded.trim();
+    if clean.is_empty() || clean.starts_with('%') {
+        return None;
+    }
+
+    for (idx, ch) in clean.char_indices() {
+        if ch.is_ascii_whitespace() {
+            let candidate = clean[..idx].trim();
+            if !candidate.is_empty() && binary_exists(candidate) {
+                return Some(candidate.to_string());
+            }
+        }
+    }
+
+    if binary_exists(clean) {
+        return Some(clean.to_string());
+    }
+
+    let first = clean.split_whitespace().next().unwrap_or("").trim();
+    if first.is_empty() || first.starts_with('%') {
         None
     } else {
-        Some(expand_env_vars(clean))
+        Some(first.to_string())
     }
 }
 
@@ -874,7 +944,7 @@ fn scan_shell_verbs(hive: RegistryHive, scope_root: &str, items: &mut Vec<Contex
             icon_source,
             clsid: handler_clsid,
             dll_path: handler_dll,
-            shared_scopes: Vec::new(),
+            shared_scopes: shared_scopes_for_root(scope_root),
         });
     }
 }
@@ -928,10 +998,10 @@ fn scan_shellex_handlers(
             .filter(|s| !s.is_empty())
             .unwrap_or_else(|| handler_name.clone());
 
-        let (enabled, disable_reason) = if blocked_hkcu.contains(&clsid) {
-            (false, DisableReason::BlockedHkcu)
-        } else if blocked_hklm.contains(&clsid) {
+        let (enabled, disable_reason) = if blocked_hklm.contains(&clsid) {
             (false, DisableReason::BlockedHklm)
+        } else if blocked_hkcu.contains(&clsid) {
+            (false, DisableReason::BlockedHkcu)
         } else {
             (true, DisableReason::None)
         };
@@ -1003,10 +1073,10 @@ fn scan_win11_items(
             continue;
         }
 
-        let (enabled, disable_reason) = if blocked_hkcu.contains(&entry.clsid) {
-            (false, DisableReason::BlockedHkcu)
-        } else if blocked_hklm.contains(&entry.clsid) {
+        let (enabled, disable_reason) = if blocked_hklm.contains(&entry.clsid) {
             (false, DisableReason::BlockedHklm)
+        } else if blocked_hkcu.contains(&entry.clsid) {
+            (false, DisableReason::BlockedHkcu)
         } else {
             (true, DisableReason::None)
         };
@@ -1253,5 +1323,18 @@ mod tests {
             assert!(is_clsid(&entry.clsid));
             assert!(!is_clsid_registered(&entry.clsid.to_ascii_uppercase()));
         }
+    }
+
+    #[test]
+    fn validates_clsid_format_and_rejects_traversal_extensions() {
+        assert!(is_clsid("{86ca1aa0-34aa-4e8b-a509-50c905bae2a2}"));
+        assert!(!is_clsid("{not-a-valid-guid-with-38-characters!}"));
+        assert!(resolve_extension_roots(r"..\Directory").is_empty());
+        assert!(resolve_extension_roots(".").is_empty());
+        assert!(extract_exe_from_command("\"%1\" %*").is_none());
+        assert_eq!(
+            extract_exe_from_command("cmd.exe /c echo ok").as_deref(),
+            Some("cmd.exe")
+        );
     }
 }
