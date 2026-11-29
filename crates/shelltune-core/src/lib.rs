@@ -1,5 +1,6 @@
 pub mod apply;
 pub mod config;
+pub mod custom;
 pub mod known;
 pub mod navigation;
 pub mod qa_cache;
@@ -12,6 +13,10 @@ pub use apply::{
     BackupSnapshot, RegMutation, RegValueSnapshot,
 };
 pub use config::{load_config, save_config, AppConfig, AppPaths};
+pub use custom::{
+    build_delete_custom_item_plan, build_save_custom_item_plan, read_custom_item, CustomItemSpec,
+    CustomSubcommand, MAX_CUSTOM_SUBCOMMANDS,
+};
 pub use known::RiskLevel;
 pub use navigation::{
     build_nav_behavior_plan, build_nav_node_toggle_plan, build_navigation_factory_reset_plan,

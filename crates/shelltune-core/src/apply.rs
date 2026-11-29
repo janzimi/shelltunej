@@ -177,11 +177,25 @@ pub fn read_reg_value(hive: RegistryHive, subkey: &str, value_name: &str) -> Reg
     }
 }
 
+fn subkey_exists(hive: RegistryHive, subkey: &str) -> bool {
+    hive_root(hive)
+        .open_subkey_with_flags(subkey, KEY_READ)
+        .is_ok()
+}
+
 fn is_hkcu_clsid_subkey(hive: RegistryHive, subkey: &str) -> bool {
     hive == RegistryHive::Hkcu
         && subkey
             .to_ascii_lowercase()
             .starts_with(r"software\classes\clsid\")
+}
+
+fn is_hkcu_custom_subkey(hive: RegistryHive, subkey: &str) -> bool {
+    if hive != RegistryHive::Hkcu {
+        return false;
+    }
+    let lower = subkey.to_ascii_lowercase();
+    lower.starts_with(r"software\classes\") && lower.contains(r"\shell\shelltunej_")
 }
 
 fn cleanup_empty_hkcu_clsid_key(subkey: &str) -> bool {
@@ -194,6 +208,35 @@ fn cleanup_empty_hkcu_clsid_key(subkey: &str) -> bool {
             .to_ascii_lowercase()
             .starts_with(r"software\classes\clsid\{")
         {
+            break;
+        }
+        let is_empty = match hkcu.open_subkey_with_flags(&current, KEY_READ) {
+            Ok(key) => key.enum_keys().next().is_none() && key.enum_values().next().is_none(),
+            Err(_) => false,
+        };
+        if !is_empty {
+            break;
+        }
+        if hkcu.delete_subkey(&current).is_ok() {
+            removed = true;
+            if let Some((parent, _)) = current.rsplit_once('\\') {
+                current = parent.to_string();
+                continue;
+            }
+        }
+        break;
+    }
+
+    removed
+}
+
+fn cleanup_empty_hkcu_custom_key(subkey: &str) -> bool {
+    let hkcu = RegKey::predef(HKEY_CURRENT_USER);
+    let mut removed = false;
+    let mut current = subkey.to_string();
+
+    loop {
+        if !is_hkcu_custom_subkey(RegistryHive::Hkcu, &current) {
             break;
         }
         let is_empty = match hkcu.open_subkey_with_flags(&current, KEY_READ) {
@@ -236,8 +279,12 @@ fn write_reg_value(
                 Err(e) if e.kind() == ErrorKind::NotFound => Ok(()),
                 Err(e) => Err(format!("Failed to open {hive:?}\\{subkey}: {e}")),
             };
-            if res.is_ok() && is_hkcu_clsid_subkey(hive, subkey) {
-                cleanup_empty_hkcu_clsid_key(subkey);
+            if res.is_ok() {
+                if is_hkcu_clsid_subkey(hive, subkey) {
+                    cleanup_empty_hkcu_clsid_key(subkey);
+                } else if is_hkcu_custom_subkey(hive, subkey) {
+                    cleanup_empty_hkcu_custom_key(subkey);
+                }
             }
             res
         }
@@ -343,9 +390,77 @@ fn format_reg_line(value_name: &str, value: &RegValueSnapshot) -> String {
     }
 }
 
-fn render_reg_file_utf16le(entries: &[BackupEntry]) -> Vec<u8> {
+fn is_covered_by_roots(
+    hive: RegistryHive,
+    subkey: &str,
+    roots: &[(RegistryHive, String)],
+) -> bool {
+    let sub_lower = subkey.to_ascii_lowercase();
+    roots.iter().any(|(rh, rk)| {
+        if *rh != hive {
+            return false;
+        }
+        let rk_lower = rk.to_ascii_lowercase();
+        sub_lower == rk_lower
+            || (sub_lower.starts_with(&rk_lower)
+                && sub_lower.as_bytes().get(rk_lower.len()) == Some(&b'\\'))
+    })
+}
+
+fn collect_new_custom_roots(entries: &[BackupEntry]) -> Vec<(RegistryHive, String)> {
+    let mut missing_keys: Vec<(RegistryHive, String)> = Vec::new();
+
+    for entry in entries {
+        if entry.after == RegValueSnapshot::Missing
+            || !is_hkcu_custom_subkey(entry.hive, &entry.subkey)
+        {
+            continue;
+        }
+        let mut current = entry.subkey.clone();
+        loop {
+            if !is_hkcu_custom_subkey(entry.hive, &current) {
+                break;
+            }
+            if !subkey_exists(entry.hive, &current) {
+                let already = missing_keys
+                    .iter()
+                    .any(|(h, k)| *h == entry.hive && k.eq_ignore_ascii_case(&current));
+                if !already {
+                    missing_keys.push((entry.hive, current.clone()));
+                }
+            }
+            match current.rsplit_once('\\') {
+                Some((parent, _)) => current = parent.to_string(),
+                None => break,
+            }
+        }
+    }
+
+    missing_keys.sort_by(|a, b| {
+        a.1.len()
+            .cmp(&b.1.len())
+            .then_with(|| a.1.to_ascii_lowercase().cmp(&b.1.to_ascii_lowercase()))
+    });
+
+    let mut roots: Vec<(RegistryHive, String)> = Vec::new();
+    for (hive, key) in missing_keys {
+        if !is_covered_by_roots(hive, &key, &roots) {
+            roots.push((hive, key));
+        }
+    }
+
+    roots
+}
+
+fn render_reg_file_utf16le(
+    entries: &[BackupEntry],
+    new_custom_roots: &[(RegistryHive, String)],
+) -> Vec<u8> {
     let mut grouped: BTreeMap<(String, String), Vec<&BackupEntry>> = BTreeMap::new();
     for entry in entries {
+        if is_covered_by_roots(entry.hive, &entry.subkey, new_custom_roots) {
+            continue;
+        }
         grouped
             .entry((hive_full_name(entry.hive).to_string(), entry.subkey.clone()))
             .or_default()
@@ -353,6 +468,9 @@ fn render_reg_file_utf16le(entries: &[BackupEntry]) -> Vec<u8> {
     }
 
     let mut text = String::from("Windows Registry Editor Version 5.00\r\n\r\n");
+    for (hive, root) in new_custom_roots {
+        text.push_str(&format!("[-{}\\{root}]\r\n\r\n", hive_full_name(*hive)));
+    }
     for ((hive_name, subkey), group) in grouped {
         text.push_str(&format!("[{hive_name}\\{subkey}]\r\n"));
         for entry in group {
@@ -496,11 +614,15 @@ pub fn apply_plan(plan: &ApplyPlan) -> ApplyReport {
     let mut cleaned_empty_keys = 0usize;
     for m in &plan.mutations {
         if m.target == RegValueSnapshot::Missing
-            && is_hkcu_clsid_subkey(m.hive, &m.subkey)
             && read_reg_value(m.hive, &m.subkey, &m.value_name) == RegValueSnapshot::Missing
-            && cleanup_empty_hkcu_clsid_key(&m.subkey)
         {
-            cleaned_empty_keys += 1;
+            if is_hkcu_clsid_subkey(m.hive, &m.subkey) && cleanup_empty_hkcu_clsid_key(&m.subkey) {
+                cleaned_empty_keys += 1;
+            } else if is_hkcu_custom_subkey(m.hive, &m.subkey)
+                && cleanup_empty_hkcu_custom_key(&m.subkey)
+            {
+                cleaned_empty_keys += 1;
+            }
         }
     }
 
@@ -544,7 +666,8 @@ pub fn apply_plan(plan: &ApplyPlan) -> ApplyReport {
         entries: entries.clone(),
     };
 
-    let reg_bytes = render_reg_file_utf16le(&entries);
+    let new_custom_roots = collect_new_custom_roots(&entries);
+    let reg_bytes = render_reg_file_utf16le(&entries, &new_custom_roots);
     if let Err(e) = fs::write(&reg_path, reg_bytes) {
         return ApplyReport {
             ok: false,
@@ -731,6 +854,67 @@ mod tests {
 
         let hkcu = RegKey::predef(HKEY_CURRENT_USER);
         let _ = hkcu.delete_subkey_all(test_subkey);
+        let _ = fs::remove_dir_all(&temp_dir);
+    }
+
+    #[test]
+    fn emits_key_deletion_reg_and_cleans_empty_custom_tree_on_rollback() {
+        let test_root = r"Software\Classes\ShellTuneJ_ApplyTestScope";
+        let item_subkey = format!(r"{test_root}\shell\ShellTuneJ_Sample");
+        let cmd_subkey = format!(r"{item_subkey}\command");
+        let temp_dir = std::env::temp_dir().join("shelltunej_test_custom_cleanup");
+
+        let hkcu = RegKey::predef(HKEY_CURRENT_USER);
+        let _ = hkcu.delete_subkey_all(test_root);
+        let _ = fs::remove_dir_all(&temp_dir);
+
+        let plan = ApplyPlan {
+            summary_ru: "Тест создания".to_string(),
+            summary_en: "Test create".to_string(),
+            backups_dir: temp_dir.clone(),
+            mutations: vec![
+                RegMutation {
+                    hive: RegistryHive::Hkcu,
+                    subkey: item_subkey.clone(),
+                    value_name: "MUIVerb".to_string(),
+                    target: RegValueSnapshot::String("Sample".to_string()),
+                    label: "Sample".to_string(),
+                },
+                RegMutation {
+                    hive: RegistryHive::Hkcu,
+                    subkey: item_subkey.clone(),
+                    value_name: "ShellTuneJManaged".to_string(),
+                    target: RegValueSnapshot::String("1".to_string()),
+                    label: "Sample".to_string(),
+                },
+                RegMutation {
+                    hive: RegistryHive::Hkcu,
+                    subkey: cmd_subkey.clone(),
+                    value_name: String::new(),
+                    target: RegValueSnapshot::String("notepad.exe \"%1\"".to_string()),
+                    label: "Sample".to_string(),
+                },
+            ],
+            needs_explorer_restart: false,
+        };
+
+        let report = apply_plan(&plan);
+        assert!(report.ok, "apply failed: {:?}", report.error);
+        let backup_id = report.backup_id.expect("expected backup id");
+
+        let reg_bytes = fs::read(temp_dir.join(format!("{backup_id}.reg"))).unwrap();
+        let reg_text = decode_utf16_bytes(&reg_bytes[2..]);
+        assert!(reg_text.contains(&format!("[-HKEY_CURRENT_USER\\{item_subkey}]")));
+        assert!(!reg_text.contains(&format!("[HKEY_CURRENT_USER\\{cmd_subkey}]")));
+
+        let rb_plan = build_rollback_plan(&temp_dir, &backup_id).unwrap();
+        let rb_report = apply_plan(&rb_plan);
+        assert!(rb_report.ok, "rollback failed: {:?}", rb_report.error);
+        assert!(!subkey_exists(RegistryHive::Hkcu, &cmd_subkey));
+        assert!(!subkey_exists(RegistryHive::Hkcu, &item_subkey));
+        assert!(subkey_exists(RegistryHive::Hkcu, &format!(r"{test_root}\shell")));
+
+        let _ = hkcu.delete_subkey_all(test_root);
         let _ = fs::remove_dir_all(&temp_dir);
     }
 }

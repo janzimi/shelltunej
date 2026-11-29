@@ -2,22 +2,24 @@
 
 use serde::{Deserialize, Serialize};
 use shelltune_core::{
-    apply_plan, build_clean_orphaned_blocked_plan, build_nav_behavior_plan,
-    build_nav_node_toggle_plan, build_navigation_factory_reset_plan, build_rollback_plan,
-    build_toggle_mutations, list_backups, load_config, plan_requires_elevation,
-    reset_quick_access_cache, save_config, scan_context_menu, scan_navigation_pane,
-    scan_orphaned_blocked_clsids, AppConfig, AppPaths, ApplyPlan, ApplyReport, BackupSnapshot,
-    ContextMenuItem, ContextScope, NavigationState, OrphanBlockedEntry, RegMutation,
+    apply_plan, build_clean_orphaned_blocked_plan, build_delete_custom_item_plan,
+    build_nav_behavior_plan, build_nav_node_toggle_plan, build_navigation_factory_reset_plan,
+    build_rollback_plan, build_save_custom_item_plan, build_toggle_mutations, list_backups,
+    load_config, plan_requires_elevation, read_custom_item, reset_quick_access_cache, save_config,
+    scan_context_menu, scan_navigation_pane, scan_orphaned_blocked_clsids, AppConfig, AppPaths,
+    ApplyPlan, ApplyReport, BackupSnapshot, ContextMenuItem, ContextScope, CustomItemSpec,
+    NavigationState, OrphanBlockedEntry, RegMutation,
 };
 use shelltune_interop::{
     enable_window_controls, extract_icon_png, force_redraw, is_elevated, local_timestamp,
-    open_folder, restart_explorer, reveal_in_explorer, run_elevated_and_wait, system_language,
-    windows_version, ElevationOutcome,
+    open_folder, pick_file_dialog, restart_explorer, reveal_in_explorer, run_elevated_and_wait,
+    system_language, windows_version, ElevationOutcome, FilePickerKind,
 };
 use std::borrow::Cow;
 use std::collections::HashMap;
 use std::fs;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 use tao::dpi::LogicalSize;
@@ -54,6 +56,12 @@ impl IconStore {
         key
     }
 
+    fn register_with_png(&mut self, source: &str, png: Vec<u8>) -> String {
+        let key = self.register(source);
+        self.cache.insert(key.clone(), Some(png));
+        key
+    }
+
     fn resolve_png(&mut self, key: &str) -> Option<Vec<u8>> {
         if let Some(cached) = self.cache.get(key) {
             return cached.clone();
@@ -72,6 +80,23 @@ fn fnv1a64(bytes: &[u8]) -> u64 {
         hash = hash.wrapping_mul(0x0100_0000_01b3);
     }
     hash
+}
+
+fn is_png_icon_source(raw: &str) -> bool {
+    let mut path_part = raw.trim();
+    if let Some(rest) = path_part.strip_prefix('@') {
+        path_part = rest.trim();
+    }
+    if let Some((left, right)) = path_part.rsplit_once(',') {
+        if right.trim().parse::<i32>().is_ok() {
+            path_part = left.trim();
+        }
+    }
+    let clean = path_part.trim_matches('"');
+    matches!(
+        Path::new(clean).extension().and_then(|s| s.to_str()),
+        Some(ext) if ext.eq_ignore_ascii_case("png")
+    )
 }
 
 #[derive(Serialize)]
@@ -138,6 +163,37 @@ struct RestartExplorerPayload {
     error: Option<String>,
 }
 
+#[derive(Serialize)]
+struct FilePickedPayload {
+    request_id: String,
+    path: Option<String>,
+}
+
+#[derive(Serialize)]
+struct IconPreviewPayload {
+    request_id: String,
+    source: String,
+    icon_url: Option<String>,
+}
+
+#[derive(Serialize)]
+struct CustomItemLoadedPayload {
+    ok: bool,
+    spec: Option<CustomItemSpec>,
+    error: Option<String>,
+}
+
+#[derive(Serialize)]
+struct CustomActionFinishedPayload {
+    ok: bool,
+    action: String,
+    scope: Option<String>,
+    registry_path: Option<String>,
+    applied_count: usize,
+    backup_id: Option<String>,
+    error: Option<String>,
+}
+
 #[derive(Deserialize)]
 #[serde(tag = "type", rename_all = "snake_case")]
 enum IpcMessage {
@@ -151,6 +207,26 @@ enum IpcMessage {
     ScanContext { scope: String },
     ApplyChanges { requests: Vec<ToggleRequest> },
     CleanOrphanedBlocked,
+    PickFile {
+        request_id: String,
+        kind: String,
+        lang: String,
+        #[serde(default)]
+        initial_path: Option<String>,
+    },
+    PreviewIcon {
+        request_id: String,
+        source: String,
+    },
+    GetCustomItem {
+        registry_path: String,
+    },
+    SaveCustomItem {
+        spec: CustomItemSpec,
+    },
+    DeleteCustomItem {
+        registry_path: String,
+    },
     ScanNavigation,
     ToggleNavNode { node_id: String, enable: bool },
     ToggleNavBehavior { key: String, enabled: bool },
@@ -168,6 +244,10 @@ enum AppEvent {
     ShowFallback,
     ContextScanned(ContextScanPayload),
     ApplyFinished(ApplyFinishedPayload),
+    FilePicked(FilePickedPayload),
+    IconPreviewed(IconPreviewPayload),
+    CustomItemLoaded(CustomItemLoadedPayload),
+    CustomActionFinished(CustomActionFinishedPayload),
     NavigationScanned(NavigationState),
     NavApplyFinished(NavApplyFinishedPayload),
     BackupsLoaded(Vec<BackupSnapshot>),
@@ -388,6 +468,7 @@ fn main() {
     let icon_store = Arc::new(Mutex::new(IconStore::default()));
     let item_cache: Arc<Mutex<HashMap<String, ContextMenuItem>>> =
         Arc::new(Mutex::new(HashMap::new()));
+    let picker_open = Arc::new(AtomicBool::new(false));
 
     let event_loop = EventLoopBuilder::<AppEvent>::with_user_event().build();
     let proxy = event_loop.create_proxy();
@@ -482,6 +563,34 @@ fn main() {
             }
             Event::UserEvent(AppEvent::ApplyFinished(payload)) => {
                 let js = format!("window.__onApplyFinished({})", json_for_js(&payload));
+                let _ = state.webview.evaluate_script(&js);
+            }
+            Event::UserEvent(AppEvent::FilePicked(payload)) => {
+                let js = format!(
+                    "window.__onFilePicked && window.__onFilePicked({})",
+                    json_for_js(&payload)
+                );
+                let _ = state.webview.evaluate_script(&js);
+            }
+            Event::UserEvent(AppEvent::IconPreviewed(payload)) => {
+                let js = format!(
+                    "window.__onIconPreview && window.__onIconPreview({})",
+                    json_for_js(&payload)
+                );
+                let _ = state.webview.evaluate_script(&js);
+            }
+            Event::UserEvent(AppEvent::CustomItemLoaded(payload)) => {
+                let js = format!(
+                    "window.__onCustomItemLoaded && window.__onCustomItemLoaded({})",
+                    json_for_js(&payload)
+                );
+                let _ = state.webview.evaluate_script(&js);
+            }
+            Event::UserEvent(AppEvent::CustomActionFinished(payload)) => {
+                let js = format!(
+                    "window.__onCustomActionFinished && window.__onCustomActionFinished({})",
+                    json_for_js(&payload)
+                );
                 let _ = state.webview.evaluate_script(&js);
             }
             Event::UserEvent(AppEvent::NavigationScanned(nav_state)) => {
@@ -688,6 +797,143 @@ fn main() {
                                 applied_ids: Vec::new(),
                             },
                         ));
+                    });
+                }
+                IpcMessage::PickFile {
+                    request_id,
+                    kind,
+                    lang,
+                    initial_path,
+                } => {
+                    if picker_open
+                        .compare_exchange(false, true, Ordering::SeqCst, Ordering::SeqCst)
+                        .is_err()
+                    {
+                        let _ = proxy.send_event(AppEvent::FilePicked(FilePickedPayload {
+                            request_id,
+                            path: None,
+                        }));
+                    } else {
+                        let pick_proxy = proxy.clone();
+                        let pick_flag = Arc::clone(&picker_open);
+                        let picker_kind = if kind.eq_ignore_ascii_case("icon") {
+                            FilePickerKind::Icon
+                        } else {
+                            FilePickerKind::Executable
+                        };
+                        std::thread::spawn(move || {
+                            let picked =
+                                pick_file_dialog(picker_kind, &lang, initial_path.as_deref());
+                            pick_flag.store(false, Ordering::SeqCst);
+                            let _ = pick_proxy.send_event(AppEvent::FilePicked(
+                                FilePickedPayload {
+                                    request_id,
+                                    path: picked,
+                                },
+                            ));
+                        });
+                    }
+                }
+                IpcMessage::PreviewIcon { request_id, source } => {
+                    let preview_proxy = proxy.clone();
+                    let preview_store = Arc::clone(&icon_store);
+                    std::thread::spawn(move || {
+                        let trimmed = source.trim();
+                        let icon_url = if trimmed.is_empty() || is_png_icon_source(trimmed) {
+                            None
+                        } else {
+                            extract_icon_png(trimmed).map(|png| {
+                                let mut store = preview_store.lock().unwrap();
+                                let key = store.register_with_png(trimmed, png);
+                                format!("http://shelltune-icon.localhost/{key}.png")
+                            })
+                        };
+                        let _ = preview_proxy.send_event(AppEvent::IconPreviewed(
+                            IconPreviewPayload {
+                                request_id,
+                                source,
+                                icon_url,
+                            },
+                        ));
+                    });
+                }
+                IpcMessage::GetCustomItem { registry_path } => {
+                    let get_proxy = proxy.clone();
+                    std::thread::spawn(move || {
+                        let payload = match read_custom_item(&registry_path) {
+                            Ok(spec) => CustomItemLoadedPayload {
+                                ok: true,
+                                spec: Some(spec),
+                                error: None,
+                            },
+                            Err(err) => CustomItemLoadedPayload {
+                                ok: false,
+                                spec: None,
+                                error: Some(err),
+                            },
+                        };
+                        let _ = get_proxy.send_event(AppEvent::CustomItemLoaded(payload));
+                    });
+                }
+                IpcMessage::SaveCustomItem { spec } => {
+                    let save_proxy = proxy.clone();
+                    let backups_dir = paths.backups_dir.clone();
+                    std::thread::spawn(move || {
+                        let payload = match build_save_custom_item_plan(&backups_dir, &spec) {
+                            Ok((plan, target_path)) => {
+                                let (report, _) = execute_plan(plan, elevated);
+                                CustomActionFinishedPayload {
+                                    ok: report.ok,
+                                    action: "save".to_string(),
+                                    scope: Some(spec.scope),
+                                    registry_path: Some(target_path),
+                                    applied_count: report.applied_count,
+                                    backup_id: report.backup_id,
+                                    error: report.error,
+                                }
+                            }
+                            Err(err) => CustomActionFinishedPayload {
+                                ok: false,
+                                action: "save".to_string(),
+                                scope: Some(spec.scope),
+                                registry_path: spec.original_registry_path,
+                                applied_count: 0,
+                                backup_id: None,
+                                error: Some(err),
+                            },
+                        };
+                        let _ = save_proxy.send_event(AppEvent::CustomActionFinished(payload));
+                    });
+                }
+                IpcMessage::DeleteCustomItem { registry_path } => {
+                    let del_proxy = proxy.clone();
+                    let backups_dir = paths.backups_dir.clone();
+                    std::thread::spawn(move || {
+                        let payload =
+                            match build_delete_custom_item_plan(&backups_dir, &registry_path) {
+                                Ok(plan) => {
+                                    let (report, _) = execute_plan(plan, elevated);
+                                    CustomActionFinishedPayload {
+                                        ok: report.ok,
+                                        action: "delete".to_string(),
+                                        scope: None,
+                                        registry_path: Some(registry_path),
+                                        applied_count: report.applied_count,
+                                        backup_id: report.backup_id,
+                                        error: report.error,
+                                    }
+                                }
+                                Err(err) => CustomActionFinishedPayload {
+                                    ok: false,
+                                    action: "delete".to_string(),
+                                    scope: None,
+                                    registry_path: Some(registry_path),
+                                    applied_count: 0,
+                                    backup_id: None,
+                                    error: Some(err),
+                                },
+                            };
+                        let _ = del_proxy.send_event(AppEvent::CustomActionFinished(payload));
                     });
                 }
                 IpcMessage::ScanNavigation => {

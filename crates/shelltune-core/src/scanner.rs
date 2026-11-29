@@ -153,6 +153,8 @@ pub struct ContextMenuItem {
     pub is_extended: bool,
     pub is_default_verb: bool,
     pub has_submenu: bool,
+    pub is_custom: bool,
+    pub position: Option<String>,
     pub requires_elevation: bool,
     pub is_missing_binary: bool,
     pub command: Option<String>,
@@ -777,6 +779,18 @@ fn scan_shell_verbs(hive: RegistryHive, scope_root: &str, items: &mut Vec<Contex
         let has_prog_only = verb_key.get_raw_value("ProgrammaticAccessOnly").is_ok();
         let has_legacy_disable = verb_key.get_raw_value("LegacyDisable").is_ok();
         let is_extended = verb_key.get_raw_value("Extended").is_ok();
+        let is_custom = hive == RegistryHive::Hkcu
+            && verb_lower.starts_with("shelltunej_")
+            && verb_key
+                .get_value::<String, _>("ShellTuneJManaged")
+                .ok()
+                .map(|s| s.trim() == "1")
+                .unwrap_or(false);
+        let position = verb_key
+            .get_value::<String, _>("Position")
+            .ok()
+            .map(|s| s.trim().to_string())
+            .filter(|s| s.eq_ignore_ascii_case("top") || s.eq_ignore_ascii_case("bottom"));
 
         let (enabled, disable_reason) = if has_prog_only {
             (false, DisableReason::ProgrammaticAccessOnly)
@@ -793,7 +807,14 @@ fn scan_shell_verbs(hive: RegistryHive, scope_root: &str, items: &mut Vec<Contex
         let title_ru = known.and_then(|k| k.title_ru.clone());
         let title_en = known.and_then(|k| k.title_en.clone());
 
-        let (risk, desc_ru, desc_en) = if let Some(k) = known {
+        let (risk, desc_ru, desc_en) = if is_custom {
+            (
+                RiskLevel::Safe,
+                "Пользовательский пункт ShellTuneJ (HKCU). Можно редактировать, скрывать или удалить."
+                    .to_string(),
+                "Custom ShellTuneJ menu item (HKCU). Safe to edit, hide, or delete.".to_string(),
+            )
+        } else if let Some(k) = known {
             (k.risk, k.desc_ru.clone(), k.desc_en.clone())
         } else if is_default_verb {
             (
@@ -845,6 +866,8 @@ fn scan_shell_verbs(hive: RegistryHive, scope_root: &str, items: &mut Vec<Contex
             is_extended,
             is_default_verb,
             has_submenu,
+            is_custom,
+            position,
             requires_elevation: hive == RegistryHive::Hklm,
             is_missing_binary,
             command: command_raw,
@@ -956,6 +979,8 @@ fn scan_shellex_handlers(
             is_extended: false,
             is_default_verb: false,
             has_submenu: false,
+            is_custom: false,
+            position: None,
             requires_elevation,
             is_missing_binary,
             command: None,
@@ -1038,6 +1063,8 @@ fn scan_win11_items(
             is_extended: false,
             is_default_verb: false,
             has_submenu: false,
+            is_custom: false,
+            position: None,
             requires_elevation: disable_reason == DisableReason::BlockedHklm,
             is_missing_binary: false,
             command: entry.exe_path,
@@ -1082,8 +1109,9 @@ pub fn scan_context_menu(scope: &ContextScope) -> Vec<ContextMenuItem> {
             RiskLevel::Caution => 1,
             RiskLevel::Critical => 2,
         };
-        risk_rank(a.risk)
-            .cmp(&risk_rank(b.risk))
+        b.is_custom
+            .cmp(&a.is_custom)
+            .then_with(|| risk_rank(a.risk).cmp(&risk_rank(b.risk)))
             .then_with(|| a.title.to_ascii_lowercase().cmp(&b.title.to_ascii_lowercase()))
     });
 

@@ -4,7 +4,8 @@ pub mod shell;
 pub use icon::{binary_exists, extract_icon_png};
 pub use shell::{
     delete_shell_cache_file, local_timestamp, notify_shell_assoc_changed, open_folder,
-    restart_explorer, reveal_in_explorer, run_elevated_and_wait, ElevationOutcome,
+    pick_file_dialog, restart_explorer, reveal_in_explorer, run_elevated_and_wait,
+    ElevationOutcome, FilePickerKind,
 };
 
 use core::ffi::c_void;

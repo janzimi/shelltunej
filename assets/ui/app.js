@@ -5,6 +5,8 @@ if (!config.preview_style) config.preview_style = "auto";
 config.show_critical_items = Boolean(config.show_critical_items);
 config.hint_dismissed = Boolean(config.hint_dismissed);
 
+const MAX_SUBCOMMANDS = 16;
+
 const I18N = {
   ru: {
     tabContext: "Контекстное меню",
@@ -27,6 +29,61 @@ const I18N = {
     scopeWin11: "Win 11",
     searchPlaceholder: "Поиск по названию, пути или CLSID...",
     refresh: "Обновить список",
+    addCustom: "Добавить",
+    customBadge: "Свой",
+    editCustomTitle: "Редактировать",
+    deleteCustomTitle: "Удалить",
+    customModalCreate: "Новый пункт контекстного меню",
+    customModalEdit: "Редактирование пункта меню",
+    customModeSingle: "Одиночная команда",
+    customModeSubmenu: "Каскадное подменю",
+    customFieldTitle: "Название в меню",
+    customTitlePlaceholder: "Например: Открыть в редакторе",
+    customFieldScope: "Область показа",
+    customScopeExt: "Расширение (.ext)",
+    customFieldIcon: "Значок (.ico / .exe / .dll, индекс через запятую)",
+    customIconPlaceholder: "Например: shell32.dll,-70 или путь к .exe",
+    customFieldExe: "Программа или скрипт",
+    customExePlaceholder: "Например: notepad.exe или C:\\Tools\\app.exe",
+    customFieldArgs: "Аргументы запуска",
+    customArgsPlaceholder: "Например: \"%1\"",
+    browse: "Обзор...",
+    customSubcommands: "Подкоманды меню",
+    customAddSub: "Подкоманда",
+    customSubTitlePh: "Название подкоманды",
+    customSubExePh: "Путь к программе или команде",
+    customSubArgsPh: "Аргументы",
+    customSubIconPh: "Значок (.ico/.exe/.dll, необязательно)",
+    customMoveUp: "Выше",
+    customMoveDown: "Ниже",
+    customRemoveSub: "Удалить подкоманду",
+    customFieldPosition: "Позиция в меню",
+    customPosDefault: "Обычная",
+    customPosTop: "Сверху",
+    customPosBottom: "Снизу",
+    customFieldShift: "Только по Shift",
+    customFieldShiftDesc: "Флаг Extended — скрывать в обычном меню",
+    save: "Сохранить",
+    saving: "Сохранение...",
+    deleteConfirmBtn: "Удалить",
+    deleteCustomModalTitle: "Удаление пользовательского пункта",
+    deleteCustomModalDesc: "Ветка реестра в HKCU будет полностью удалена. Перед удалением создаётся резервная копия (JSON + .reg), доступная для отката в 1 клик.",
+    customSaved: "Пункт сохранён · бэкап создан",
+    customDeleted: "Пункт удалён · бэкап создан",
+    customErrTitle: "Укажите название пункта меню.",
+    customErrExt: "Укажите корректное расширение файла (например, .jpg).",
+    customErrExe: "Укажите исполняемый файл или команду.",
+    customErrPng: "Классическое меню Проводника не поддерживает .png — используйте .ico, .exe или .dll.",
+    customErrSubEmpty: "Добавьте хотя бы одну подкоманду.",
+    customErrSubMax: "Проводник поддерживает не более 16 подкоманд в одном подменю.",
+    customErrSubFields: (n) => `Заполните название и программу для подкоманды #${n}.`,
+    argHintDefault: "Нажмите чип, чтобы вставить плейсхолдер выбранного объекта.",
+    argHintBg: "Для фона папки и Рабочего стола используйте \"%V\" — плейсхолдер %1 в этих областях не работает.",
+    argHintDrive: "Для корня диска \"%1\" раскрывается как C:\\ (завершающий слэш перед кавычкой может экранировать её в некоторых программах).",
+    argHintRecycle: "Корзина — виртуальная папка без пути на диске, поэтому файловые плейсхолдеры здесь не передаются.",
+    chipFile: "Путь к объекту",
+    chipDir: "Текущая папка",
+    chipWorkDir: "Рабочий каталог",
     groupShell: "Классические команды (Shell)",
     groupShellEx: "Расширения оболочки (ShellEx / COM)",
     groupWin11: "Современное меню Windows 11 (MSIX)",
@@ -173,6 +230,61 @@ const I18N = {
     scopeWin11: "Win 11",
     searchPlaceholder: "Search by title, path, or CLSID...",
     refresh: "Refresh list",
+    addCustom: "Add",
+    customBadge: "Custom",
+    editCustomTitle: "Edit",
+    deleteCustomTitle: "Delete",
+    customModalCreate: "New Context Menu Item",
+    customModalEdit: "Edit Custom Menu Item",
+    customModeSingle: "Single Command",
+    customModeSubmenu: "Cascade Submenu",
+    customFieldTitle: "Menu label",
+    customTitlePlaceholder: "e.g. Open in Editor",
+    customFieldScope: "Target scope",
+    customScopeExt: "Extension (.ext)",
+    customFieldIcon: "Icon (.ico / .exe / .dll, optional ,index)",
+    customIconPlaceholder: "e.g. shell32.dll,-70 or path to .exe",
+    customFieldExe: "Executable or script",
+    customExePlaceholder: "e.g. notepad.exe or C:\\Tools\\app.exe",
+    customFieldArgs: "Arguments",
+    customArgsPlaceholder: "e.g. \"%1\"",
+    browse: "Browse...",
+    customSubcommands: "Submenu commands",
+    customAddSub: "Subcommand",
+    customSubTitlePh: "Subcommand title",
+    customSubExePh: "Executable or command",
+    customSubArgsPh: "Arguments",
+    customSubIconPh: "Icon (.ico/.exe/.dll, optional)",
+    customMoveUp: "Move up",
+    customMoveDown: "Move down",
+    customRemoveSub: "Remove subcommand",
+    customFieldPosition: "Menu position",
+    customPosDefault: "Default",
+    customPosTop: "Top",
+    customPosBottom: "Bottom",
+    customFieldShift: "Shift-only",
+    customFieldShiftDesc: "Extended flag — show only on Shift + Right-Click",
+    save: "Save",
+    saving: "Saving...",
+    deleteConfirmBtn: "Delete",
+    deleteCustomModalTitle: "Delete Custom Menu Item",
+    deleteCustomModalDesc: "The HKCU registry key will be completely removed. A backup (JSON + .reg) is created first so you can roll back in 1 click.",
+    customSaved: "Item saved · backup created",
+    customDeleted: "Item deleted · backup created",
+    customErrTitle: "Enter a menu label.",
+    customErrExt: "Enter a valid file extension (e.g. .jpg).",
+    customErrExe: "Specify an executable or command.",
+    customErrPng: "Classic Explorer context menus do not support .png icons — use .ico, .exe, or .dll.",
+    customErrSubEmpty: "Add at least one subcommand.",
+    customErrSubMax: "Explorer supports at most 16 subcommands per cascade menu.",
+    customErrSubFields: (n) => `Fill in title and executable for subcommand #${n}.`,
+    argHintDefault: "Click a chip to insert the selected item placeholder.",
+    argHintBg: "For Folder Background and Desktop, use \"%V\" — %1 is not populated in background scopes.",
+    argHintDrive: "For drive roots, \"%1\" expands to C:\\ (a trailing backslash before a quote can escape it in some apps).",
+    argHintRecycle: "Recycle Bin is a virtual folder with no filesystem path, so path placeholders are not passed.",
+    chipFile: "Selected path",
+    chipDir: "Current folder",
+    chipWorkDir: "Working directory",
     groupShell: "Static Commands (Shell)",
     groupShellEx: "Shell Extensions (ShellEx / COM)",
     groupWin11: "Windows 11 Modern Menu (MSIX)",
@@ -307,6 +419,10 @@ const SVG_CHEVRON = '<svg class="mock-chevron" viewBox="0 0 24 24"><polyline poi
 const SVG_SHIELD = '<svg viewBox="0 0 24 24"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/></svg>';
 const SVG_REFRESH = '<svg viewBox="0 0 24 24"><polyline points="23 4 23 10 17 10"/><path d="M20.49 15a9 9 0 1 1-2.12-9.36L23 10"/></svg>';
 const SVG_WARN = '<svg viewBox="0 0 24 24"><path d="M12 9v4"/><path d="M12 17h.01"/><path d="M10.29 3.86L1.82 18a2 2 0 0 0 1.71 3h16.94a2 2 0 0 0 1.71-3L13.71 3.86a2 2 0 0 0-3.42 0z"/></svg>';
+const SVG_EDIT = '<svg viewBox="0 0 24 24"><path d="M12 20h9"/><path d="M16.5 3.5a2.12 2.12 0 0 1 3 3L7 19l-4 1 1-4L16.5 3.5z"/></svg>';
+const SVG_TRASH = '<svg viewBox="0 0 24 24"><polyline points="3 6 5 6 21 6"/><path d="M19 6l-1 14a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2L5 6"/><path d="M10 11v6"/><path d="M14 11v6"/></svg>';
+const SVG_UP = '<svg viewBox="0 0 24 24"><polyline points="18 15 12 9 6 15"/></svg>';
+const SVG_DOWN = '<svg viewBox="0 0 24 24"><polyline points="6 9 12 15 18 9"/></svg>';
 
 const NAV_ICONS = {
   home: '<svg viewBox="0 0 24 24"><path d="M3 9l9-7 9 7v11a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/></svg>',
@@ -355,6 +471,7 @@ const extGo = document.getElementById("ext-go");
 const ctxSearch = document.getElementById("ctx-search");
 const ctxStats = document.getElementById("ctx-stats");
 const ctxList = document.getElementById("ctx-list");
+const btnAddCustom = document.getElementById("btn-add-custom");
 const btnRefreshCtx = document.getElementById("btn-refresh-ctx");
 const btnShiftPreview = document.getElementById("btn-shift-preview");
 const mockMenu = document.getElementById("mock-menu");
@@ -380,6 +497,7 @@ const actionBarText = document.getElementById("action-bar-text");
 const actionBarButtons = document.getElementById("action-bar-buttons");
 
 const confirmModal = document.getElementById("confirm-modal");
+const confirmModalTitle = document.getElementById("confirm-modal-title");
 const confirmItemName = document.getElementById("confirm-item-name");
 const confirmItemDesc = document.getElementById("confirm-item-desc");
 const btnConfirmCancel = document.getElementById("btn-confirm-cancel");
@@ -390,6 +508,33 @@ const navResetCacheCaption = document.getElementById("nav-reset-cache-caption");
 const navResetCacheCheck = document.getElementById("nav-reset-cache-check");
 const btnNavResetCancel = document.getElementById("btn-nav-reset-cancel");
 const btnNavResetOk = document.getElementById("btn-nav-reset-ok");
+
+const customModal = document.getElementById("custom-modal");
+const customModalTitle = document.getElementById("custom-modal-title");
+const customModeButtons = [...document.querySelectorAll("#custom-mode-seg button")];
+const customModeThumb = document.getElementById("custom-mode-thumb");
+const customTitleInput = document.getElementById("custom-title");
+const customScopeSelect = document.getElementById("custom-scope");
+const customExtInput = document.getElementById("custom-ext");
+const customIconInput = document.getElementById("custom-icon");
+const customIconPreview = document.getElementById("custom-icon-preview");
+const btnPickCustomIcon = document.getElementById("btn-pick-custom-icon");
+const customSingleSection = document.getElementById("custom-single-section");
+const customExeInput = document.getElementById("custom-exe");
+const btnPickCustomExe = document.getElementById("btn-pick-custom-exe");
+const customArgsInput = document.getElementById("custom-args");
+const customArgChips = document.getElementById("custom-arg-chips");
+const customArgHint = document.getElementById("custom-arg-hint");
+const customSubmenuSection = document.getElementById("custom-submenu-section");
+const customSubCount = document.getElementById("custom-sub-count");
+const btnAddSubcommand = document.getElementById("btn-add-subcommand");
+const customSubList = document.getElementById("custom-sub-list");
+const customPosButtons = [...document.querySelectorAll("#custom-pos-seg button")];
+const customPosThumb = document.getElementById("custom-pos-thumb");
+const customExtendedCheck = document.getElementById("custom-extended");
+const customFormError = document.getElementById("custom-form-error");
+const btnCustomCancel = document.getElementById("btn-custom-cancel");
+const btnCustomSave = document.getElementById("btn-custom-save");
 
 const views = {
   context: document.getElementById("view-context"),
@@ -423,6 +568,18 @@ let pendingHklm = new Map();
 let busyIds = new Set();
 let busyNavIds = new Set();
 let pendingConfirmAction = null;
+
+let customDraft = null;
+let isCustomSaving = false;
+let seqCounter = 1;
+let pendingPick = null;
+const pendingIconRequests = new Map();
+const iconDebounceTimers = new Map();
+
+function nextSeq(prefix) {
+  seqCounter += 1;
+  return `${prefix}_${seqCounter}`;
+}
 
 function post(msg) {
   window.ipc.postMessage(JSON.stringify(msg));
@@ -502,6 +659,11 @@ function iconMarkup(item) {
   return `<img src="${escapeHtml(item.icon_url)}" loading="lazy" alt="" onerror="this.style.display='none';this.nextElementSibling.style.display='block';" /><span style="display:none">${fallback}</span>`;
 }
 
+function previewBoxMarkup(iconUrl) {
+  if (!iconUrl) return SVG_FALLBACK_SHELL;
+  return `<img src="${escapeHtml(iconUrl)}" alt="" onerror="this.style.display='none';this.nextElementSibling.style.display='block';" /><span style="display:none">${SVG_FALLBACK_SHELL}</span>`;
+}
+
 function navNodeIcon(node) {
   return NAV_ICONS[node.id] || NAV_ICONS.cloud;
 }
@@ -522,6 +684,383 @@ function formatRegValue(val) {
     return `binary (${(val.data || []).length} B)`;
   }
   return JSON.stringify(val);
+}
+
+function isPngIconPath(raw) {
+  let s = String(raw || "").trim();
+  if (s.startsWith("@")) s = s.slice(1).trim();
+  const commaIdx = s.lastIndexOf(",");
+  if (commaIdx > 0 && /^-?\d+$/.test(s.slice(commaIdx + 1).trim())) {
+    s = s.slice(0, commaIdx).trim();
+  }
+  s = s.replace(/^"+|"+$/g, "");
+  return /\.png$/i.test(s);
+}
+
+function defaultArgForScope(scopeVal) {
+  if (scopeVal === "directory_background" || scopeVal === "desktop_background") return "\"%V\"";
+  if (scopeVal === "recycle_bin") return "";
+  return "\"%1\"";
+}
+
+function scopeArgChips(scopeVal) {
+  const t = tr();
+  if (scopeVal === "recycle_bin") return [];
+  if (scopeVal === "directory_background" || scopeVal === "desktop_background") {
+    return [
+      { token: "\"%V\"", title: t.chipDir },
+      { token: "\"%W\"", title: t.chipWorkDir }
+    ];
+  }
+  if (scopeVal === "drive") {
+    return [
+      { token: "\"%1\"", title: t.chipFile },
+      { token: "\"%V\"", title: t.chipDir },
+      { token: "\"%W\"", title: t.chipWorkDir }
+    ];
+  }
+  return [
+    { token: "\"%1\"", title: t.chipFile },
+    { token: "\"%W\"", title: t.chipWorkDir }
+  ];
+}
+
+function scopeArgHintText(scopeVal) {
+  const t = tr();
+  if (scopeVal === "directory_background" || scopeVal === "desktop_background") return t.argHintBg;
+  if (scopeVal === "drive") return t.argHintDrive;
+  if (scopeVal === "recycle_bin") return t.argHintRecycle;
+  return t.argHintDefault;
+}
+
+function insertTokenAtCursor(input, token) {
+  const start = input.selectionStart ?? input.value.length;
+  const end = input.selectionEnd ?? input.value.length;
+  const before = input.value.slice(0, start);
+  const after = input.value.slice(end);
+  const padLeft = before.length > 0 && !/\s$/.test(before) ? " " : "";
+  const padRight = after.length > 0 && !/^\s/.test(after) ? " " : "";
+  const inserted = `${padLeft}${token}${padRight}`;
+  input.value = `${before}${inserted}${after}`;
+  const cursor = start + inserted.length;
+  input.focus();
+  input.setSelectionRange(cursor, cursor);
+  input.dispatchEvent(new Event("input", { bubbles: true }));
+}
+
+function scheduleIconPreview(targetKey, source, immediate = false) {
+  const prevTimer = iconDebounceTimers.get(targetKey);
+  if (prevTimer) {
+    clearTimeout(prevTimer);
+    iconDebounceTimers.delete(targetKey);
+  }
+  const clean = String(source || "").trim();
+  const applyUrl = (url) => {
+    if (!customDraft) return;
+    if (targetKey === "main") {
+      customDraft._iconUrl = url;
+      customIconPreview.innerHTML = previewBoxMarkup(url);
+    } else if (targetKey.startsWith("sub:")) {
+      const uid = targetKey.slice(4);
+      const sub = customDraft.subcommands.find((s) => s._uid === uid);
+      if (sub) {
+        sub._iconUrl = url;
+        const box = customSubList.querySelector(`[data-sub-preview="${CSS.escape(uid)}"]`);
+        if (box) box.innerHTML = previewBoxMarkup(url);
+      }
+    }
+  };
+
+  if (!clean || isPngIconPath(clean)) {
+    pendingIconRequests.delete(targetKey);
+    applyUrl(null);
+    return;
+  }
+
+  const send = () => {
+    const reqId = nextSeq("ico");
+    pendingIconRequests.set(targetKey, { reqId, source: clean });
+    post({ type: "preview_icon", request_id: reqId, source: clean });
+  };
+
+  if (immediate) {
+    send();
+  } else {
+    iconDebounceTimers.set(targetKey, setTimeout(() => {
+      iconDebounceTimers.delete(targetKey);
+      send();
+    }, 180));
+  }
+}
+
+function showCustomError(msg) {
+  if (!msg) {
+    customFormError.hidden = true;
+    customFormError.textContent = "";
+    return;
+  }
+  customFormError.textContent = msg;
+  customFormError.hidden = false;
+}
+
+function renderCustomArgHelpers() {
+  if (!customDraft) return;
+  const scopeVal = customScopeSelect.value;
+  const chips = scopeArgChips(scopeVal);
+  customArgChips.innerHTML = chips.map((c) => `
+    <button type="button" class="arg-chip" data-arg-token="${escapeHtml(c.token)}" title="${escapeHtml(c.title)}">${escapeHtml(c.token)}</button>
+  `).join("");
+  customArgHint.textContent = scopeArgHintText(scopeVal);
+}
+
+function renderCustomSubcommands() {
+  if (!customDraft) return;
+  const t = tr();
+  const list = customDraft.subcommands;
+  customSubCount.textContent = `${list.length} / ${MAX_SUBCOMMANDS}`;
+  btnAddSubcommand.disabled = isCustomSaving || list.length >= MAX_SUBCOMMANDS;
+  const primaryArg = defaultArgForScope(customScopeSelect.value);
+
+  customSubList.innerHTML = list.map((sub, idx) => {
+    const num = String(idx + 1).padStart(2, "0");
+    const uid = escapeHtml(sub._uid);
+    return `
+      <div class="subcmd-card" data-sub-uid="${uid}">
+        <div class="subcmd-top">
+          <span class="subcmd-idx">${num}</span>
+          <input type="text" class="field-input" data-sub-field="title" value="${escapeHtml(sub.title)}" placeholder="${escapeHtml(t.customSubTitlePh)}" maxlength="120" />
+          <div class="subcmd-btns">
+            <button type="button" class="item-action-btn" data-sub-move="-1" title="${escapeHtml(t.customMoveUp)}" ${idx === 0 ? "disabled" : ""}>${SVG_UP}</button>
+            <button type="button" class="item-action-btn" data-sub-move="1" title="${escapeHtml(t.customMoveDown)}" ${idx === list.length - 1 ? "disabled" : ""}>${SVG_DOWN}</button>
+            <button type="button" class="item-action-btn danger" data-sub-remove="1" title="${escapeHtml(t.customRemoveSub)}">${SVG_TRASH}</button>
+          </div>
+        </div>
+        <div class="subcmd-grid">
+          <div class="input-group">
+            <input type="text" class="field-input" data-sub-field="executable" value="${escapeHtml(sub.executable)}" placeholder="${escapeHtml(t.customSubExePh)}" />
+            <button type="button" class="btn btn-sm" data-sub-pick="executable">${escapeHtml(t.browse)}</button>
+          </div>
+          <div class="input-group">
+            <input type="text" class="field-input field-mono" data-sub-field="arguments" value="${escapeHtml(sub.arguments)}" placeholder="${escapeHtml(t.customSubArgsPh)}" />
+            ${primaryArg ? `<button type="button" class="arg-chip" data-sub-arg="${escapeHtml(primaryArg)}">${escapeHtml(primaryArg)}</button>` : ""}
+          </div>
+        </div>
+        <div class="input-group">
+          <div class="icon-preview-box sm" data-sub-preview="${uid}">${previewBoxMarkup(sub._iconUrl)}</div>
+          <input type="text" class="field-input" data-sub-field="icon" value="${escapeHtml(sub.icon)}" placeholder="${escapeHtml(t.customSubIconPh)}" />
+          <button type="button" class="btn btn-sm" data-sub-pick="icon">${escapeHtml(t.browse)}</button>
+        </div>
+      </div>
+    `;
+  }).join("");
+}
+
+function syncCustomModeUI() {
+  if (!customDraft) return;
+  const mode = customDraft.is_submenu ? "submenu" : "single";
+  setSegmented(customModeButtons, customModeThumb, mode, "mode");
+  customSingleSection.hidden = customDraft.is_submenu;
+  customSubmenuSection.hidden = !customDraft.is_submenu;
+  if (customDraft.is_submenu && customDraft.subcommands.length === 0) {
+    customDraft.subcommands.push({
+      _uid: nextSeq("sub"),
+      title: "",
+      executable: "",
+      arguments: defaultArgForScope(customScopeSelect.value),
+      icon: "",
+      _iconUrl: null
+    });
+  }
+  if (customDraft.is_submenu) {
+    renderCustomSubcommands();
+  }
+}
+
+function openCustomModal(spec) {
+  const t = tr();
+  isCustomSaving = false;
+  pendingPick = null;
+  pendingIconRequests.clear();
+  iconDebounceTimers.forEach((timer) => clearTimeout(timer));
+  iconDebounceTimers.clear();
+
+  let scopeVal = spec.scope || activeScope;
+  let extVal = "";
+  if (scopeVal === "win11_all") {
+    scopeVal = "all_files";
+  } else if (scopeVal.startsWith("ext:")) {
+    extVal = scopeVal.slice(4);
+    scopeVal = "ext";
+  }
+
+  customDraft = {
+    original_registry_path: spec.original_registry_path || null,
+    scope: scopeVal,
+    ext: extVal,
+    title: spec.title || "",
+    executable: spec.executable || "",
+    arguments: spec.arguments ?? (spec.original_registry_path ? "" : defaultArgForScope(scopeVal)),
+    icon: spec.icon || "",
+    extended: Boolean(spec.extended),
+    position: spec.position || "",
+    is_submenu: Boolean(spec.is_submenu),
+    subcommands: Array.isArray(spec.subcommands)
+      ? spec.subcommands.map((s) => ({
+          _uid: nextSeq("sub"),
+          title: s.title || "",
+          executable: s.executable || "",
+          arguments: s.arguments || "",
+          icon: s.icon || "",
+          _iconUrl: null
+        }))
+      : [],
+    _iconUrl: null
+  };
+
+  customModalTitle.textContent = customDraft.original_registry_path
+    ? t.customModalEdit
+    : t.customModalCreate;
+  customTitleInput.value = customDraft.title;
+  customTitleInput.placeholder = t.customTitlePlaceholder;
+  customScopeSelect.value = customDraft.scope;
+  customExtInput.hidden = customDraft.scope !== "ext";
+  customExtInput.value = customDraft.ext;
+  customIconInput.value = customDraft.icon;
+  customIconInput.placeholder = t.customIconPlaceholder;
+  customIconPreview.innerHTML = previewBoxMarkup(null);
+  customExeInput.value = customDraft.executable;
+  customExeInput.placeholder = t.customExePlaceholder;
+  customArgsInput.value = customDraft.arguments;
+  customArgsInput.placeholder = t.customArgsPlaceholder;
+  customExtendedCheck.checked = customDraft.extended;
+  setSegmented(customPosButtons, customPosThumb, customDraft.position, "pos");
+  btnCustomSave.disabled = false;
+  btnCustomSave.textContent = t.save;
+  showCustomError("");
+
+  renderCustomArgHelpers();
+  syncCustomModeUI();
+  customModal.hidden = false;
+
+  if (customDraft.icon.trim()) {
+    scheduleIconPreview("main", customDraft.icon, true);
+  }
+  for (const sub of customDraft.subcommands) {
+    if (sub.icon.trim()) {
+      scheduleIconPreview(`sub:${sub._uid}`, sub.icon, true);
+    }
+  }
+  requestAnimationFrame(() => customTitleInput.focus());
+}
+
+function closeCustomModal() {
+  if (isCustomSaving) return;
+  customModal.hidden = true;
+  customDraft = null;
+  pendingPick = null;
+  pendingIconRequests.clear();
+  iconDebounceTimers.forEach((timer) => clearTimeout(timer));
+  iconDebounceTimers.clear();
+}
+
+function buildValidatedCustomSpec() {
+  const t = tr();
+  if (!customDraft) return null;
+
+  const title = customTitleInput.value.trim();
+  if (!title) {
+    showCustomError(t.customErrTitle);
+    customTitleInput.focus();
+    return null;
+  }
+
+  let scope = customScopeSelect.value;
+  if (scope === "ext") {
+    const rawExt = customExtInput.value.trim().toLowerCase().replace(/^\.+/, "");
+    if (!rawExt || rawExt.length > 32 || !/^[a-z0-9_+-]+$/.test(rawExt)) {
+      showCustomError(t.customErrExt);
+      customExtInput.focus();
+      return null;
+    }
+    scope = `ext:.${rawExt}`;
+  }
+
+  const icon = customIconInput.value.trim();
+  if (icon && isPngIconPath(icon)) {
+    showCustomError(t.customErrPng);
+    customIconInput.focus();
+    return null;
+  }
+
+  const isSubmenu = Boolean(customDraft.is_submenu);
+  let executable = "";
+  let args = "";
+  let subcommands = [];
+
+  if (isSubmenu) {
+    if (customDraft.subcommands.length === 0) {
+      showCustomError(t.customErrSubEmpty);
+      return null;
+    }
+    if (customDraft.subcommands.length > MAX_SUBCOMMANDS) {
+      showCustomError(t.customErrSubMax);
+      return null;
+    }
+    for (let i = 0; i < customDraft.subcommands.length; i += 1) {
+      const sub = customDraft.subcommands[i];
+      const subTitle = sub.title.trim();
+      const subExe = sub.executable.trim();
+      const subIcon = sub.icon.trim();
+      if (!subTitle || !subExe) {
+        showCustomError(t.customErrSubFields(i + 1));
+        return null;
+      }
+      if (subIcon && isPngIconPath(subIcon)) {
+        showCustomError(t.customErrPng);
+        return null;
+      }
+      subcommands.push({
+        title: subTitle,
+        executable: subExe,
+        arguments: sub.arguments.trim(),
+        icon: subIcon
+      });
+    }
+  } else {
+    executable = customExeInput.value.trim();
+    if (!executable) {
+      showCustomError(t.customErrExe);
+      customExeInput.focus();
+      return null;
+    }
+    args = customArgsInput.value.trim();
+  }
+
+  showCustomError("");
+  return {
+    original_registry_path: customDraft.original_registry_path,
+    scope,
+    title,
+    executable,
+    arguments: args,
+    icon,
+    extended: Boolean(customExtendedCheck.checked),
+    position: customDraft.position || null,
+    is_submenu: isSubmenu,
+    subcommands
+  };
+}
+
+function requestFilePicker(target, kind, initialPath) {
+  const reqId = nextSeq("pick");
+  pendingPick = { reqId, target };
+  post({
+    type: "pick_file",
+    request_id: reqId,
+    kind,
+    lang: resolvedLang(),
+    initial_path: initialPath ? String(initialPath).trim() || null : null
+  });
 }
 
 function renderActionBar() {
@@ -602,6 +1141,19 @@ function setNavHighlight(nodeId, scrollPreview) {
   }
 }
 
+function sortPreviewByPosition(items) {
+  const rank = (item) => {
+    const pos = String(item.position || "").toLowerCase();
+    if (pos === "top") return 0;
+    if (pos === "bottom") return 2;
+    return 1;
+  };
+  return items
+    .map((item, idx) => ({ item, idx }))
+    .sort((a, b) => rank(a.item) - rank(b.item) || a.idx - b.idx)
+    .map((x) => x.item);
+}
+
 function renderPreview() {
   const t = tr();
   const win11 = resolvedPreviewWin11();
@@ -647,7 +1199,7 @@ function renderPreview() {
     parts.push(`<div class="mock-item muted"><span class="mock-item-label">${escapeHtml(t.previewEmpty)}</span></div>`);
   } else if (win11) {
     const modernItems = visibleItems.filter((i) => i.kind === "win11_command");
-    const classicItems = visibleItems.filter((i) => i.kind !== "win11_command");
+    const classicItems = sortPreviewByPosition(visibleItems.filter((i) => i.kind !== "win11_command"));
 
     modernItems.forEach(pushMenuItem);
     if (modernItems.length > 0) parts.push('<div class="mock-sep"></div>');
@@ -665,7 +1217,7 @@ function renderPreview() {
       classicItems.forEach(pushMenuItem);
     }
   } else {
-    visibleItems.forEach(pushMenuItem);
+    sortPreviewByPosition(visibleItems).forEach(pushMenuItem);
     parts.push('<div class="mock-sep"></div>');
     const tail = isObjectScope ? t.mockProperties : t.mockRefresh;
     parts.push(`
@@ -705,6 +1257,22 @@ function renderItemBlock(item) {
     ? `<div class="item-shared">${escapeHtml(t.sharedPrefix)} ${escapeHtml(sharedOther.map(s => t.scopesMap[s] || s).join(", "))}</div>`
     : "";
 
+  const posLower = String(item.position || "").toLowerCase();
+  const posBadge = posLower === "top"
+    ? `<span class="badge badge-meta">${escapeHtml(t.customPosTop)}</span>`
+    : posLower === "bottom"
+      ? `<span class="badge badge-meta">${escapeHtml(t.customPosBottom)}</span>`
+      : "";
+
+  const customActions = item.is_custom
+    ? `
+      <div class="item-actions" data-no-expand="1">
+        <button type="button" class="item-action-btn" data-edit-custom="${escapeHtml(item.registry_path)}" title="${escapeHtml(t.editCustomTitle)}" ${isBusy ? "disabled" : ""}>${SVG_EDIT}</button>
+        <button type="button" class="item-action-btn danger" data-delete-custom="${escapeHtml(item.id)}" title="${escapeHtml(t.deleteCustomTitle)}" ${isBusy ? "disabled" : ""}>${SVG_TRASH}</button>
+      </div>
+    `
+    : "";
+
   const detailLines = [
     `<div class="detail-line"><span class="detail-k">${escapeHtml(t.detailReg)}:</span><span class="detail-v">${escapeHtml(hiveLabel)}\\${escapeHtml(item.registry_path)}</span></div>`
   ];
@@ -725,10 +1293,12 @@ function renderItemBlock(item) {
         <div class="item-body">
           <div class="item-top">
             <span class="item-title" title="${escapeHtml(title)}">${escapeHtml(title)}</span>
+            ${item.is_custom ? `<span class="badge badge-custom">${escapeHtml(t.customBadge)}</span>` : ""}
             <span class="badge ${riskClass}">${escapeHtml(riskLabel)}</span>
             ${item.kind === "win11_command" ? '<span class="badge badge-win11">Win 11</span>' : ""}
             ${item.is_extended ? '<span class="badge badge-meta">Shift</span>' : ""}
             ${item.has_submenu ? `<span class="badge badge-meta">${escapeHtml(t.submenuTag)}</span>` : ""}
+            ${posBadge}
             ${item.is_missing_binary ? `<span class="badge badge-missing">${escapeHtml(t.missingBinaryTag)}</span>` : ""}
             ${isPending ? `<span class="badge badge-pending">${escapeHtml(t.pendingTag)}</span>` : ""}
           </div>
@@ -736,6 +1306,7 @@ function renderItemBlock(item) {
           ${item.is_missing_binary ? `<div class="item-issue-broken">${escapeHtml(t.missingBinaryHint)}</div>` : ""}
           ${sharedHtml}
         </div>
+        ${customActions}
         <label class="switch" data-switch="1">
           <input type="checkbox" ${enabled ? "checked" : ""} ${isBusy ? "disabled" : ""} data-toggle-id="${escapeHtml(item.id)}" />
           <span class="track"><span class="thumb"></span></span>
@@ -1261,6 +1832,9 @@ function renderBackups() {
 function requestScan(scope, silent = false) {
   activeScope = scope;
   const isExt = scope.startsWith("ext:");
+  if (isExt) {
+    extInput.value = scope.slice(4);
+  }
   scopeButtons.forEach((btn) => btn.classList.toggle("active", !isExt && btn.dataset.scope === scope));
   extBox.classList.toggle("active", isExt);
   if (!silent) {
@@ -1300,14 +1874,42 @@ function commitToggle(item, nextEnabled) {
   });
 }
 
-function openCriticalConfirm(item, onConfirm) {
-  confirmItemName.textContent = itemTitle(item);
-  confirmItemDesc.textContent = itemDescription(item);
+function openConfirmModal(title, okText, itemName, itemDesc, onConfirm) {
+  confirmModalTitle.textContent = title;
+  btnConfirmOk.textContent = okText;
+  confirmItemName.textContent = itemName;
+  confirmItemDesc.textContent = itemDesc;
   pendingConfirmAction = onConfirm;
   confirmModal.hidden = false;
 }
 
-function closeCriticalConfirm() {
+function openCriticalConfirm(item, onConfirm) {
+  const t = tr();
+  openConfirmModal(
+    t.criticalModalTitle,
+    t.criticalConfirm,
+    itemTitle(item),
+    itemDescription(item),
+    onConfirm
+  );
+}
+
+function openDeleteCustomConfirm(item) {
+  const t = tr();
+  openConfirmModal(
+    t.deleteCustomModalTitle,
+    t.deleteConfirmBtn,
+    itemTitle(item),
+    t.deleteCustomModalDesc,
+    () => {
+      busyIds.add(item.id);
+      renderContextList();
+      post({ type: "delete_custom_item", registry_path: item.registry_path });
+    }
+  );
+}
+
+function closeConfirmModal() {
   confirmModal.hidden = true;
   pendingConfirmAction = null;
 }
@@ -1318,6 +1920,109 @@ window.__onContextItems = (payload) => {
   currentItems = Array.isArray(payload.items) ? payload.items : [];
   orphanedBlocked = Array.isArray(payload.orphaned_blocked) ? payload.orphaned_blocked : [];
   renderContextList();
+};
+
+window.__onFilePicked = (payload) => {
+  if (!pendingPick || payload.request_id !== pendingPick.reqId) return;
+  const target = pendingPick.target;
+  pendingPick = null;
+  if (!payload.path || !customDraft) return;
+
+  if (target.type === "main_exe") {
+    customExeInput.value = payload.path;
+    customDraft.executable = payload.path;
+    if (!customIconInput.value.trim()) {
+      customIconInput.value = payload.path;
+      customDraft.icon = payload.path;
+      scheduleIconPreview("main", payload.path, true);
+    }
+  } else if (target.type === "main_icon") {
+    customIconInput.value = payload.path;
+    customDraft.icon = payload.path;
+    scheduleIconPreview("main", payload.path, true);
+  } else if (target.type === "sub_exe" || target.type === "sub_icon") {
+    const sub = customDraft.subcommands.find((s) => s._uid === target.uid);
+    if (!sub) return;
+    const card = customSubList.querySelector(`.subcmd-card[data-sub-uid="${CSS.escape(target.uid)}"]`);
+    if (target.type === "sub_exe") {
+      sub.executable = payload.path;
+      const exeInput = card && card.querySelector('[data-sub-field="executable"]');
+      if (exeInput) exeInput.value = payload.path;
+      if (!sub.icon.trim()) {
+        sub.icon = payload.path;
+        const icoInput = card && card.querySelector('[data-sub-field="icon"]');
+        if (icoInput) icoInput.value = payload.path;
+        scheduleIconPreview(`sub:${sub._uid}`, payload.path, true);
+      }
+    } else {
+      sub.icon = payload.path;
+      const icoInput = card && card.querySelector('[data-sub-field="icon"]');
+      if (icoInput) icoInput.value = payload.path;
+      scheduleIconPreview(`sub:${sub._uid}`, payload.path, true);
+    }
+  }
+};
+
+window.__onIconPreview = (payload) => {
+  if (!customDraft) return;
+  for (const [targetKey, expected] of pendingIconRequests.entries()) {
+    if (expected.reqId !== payload.request_id) continue;
+    pendingIconRequests.delete(targetKey);
+    const url = payload.icon_url || null;
+    if (targetKey === "main") {
+      customDraft._iconUrl = url;
+      customIconPreview.innerHTML = previewBoxMarkup(url);
+    } else if (targetKey.startsWith("sub:")) {
+      const uid = targetKey.slice(4);
+      const sub = customDraft.subcommands.find((s) => s._uid === uid);
+      if (sub) {
+        sub._iconUrl = url;
+        const box = customSubList.querySelector(`[data-sub-preview="${CSS.escape(uid)}"]`);
+        if (box) box.innerHTML = previewBoxMarkup(url);
+      }
+    }
+    break;
+  }
+};
+
+window.__onCustomItemLoaded = (payload) => {
+  if (!payload.ok || !payload.spec) {
+    showToast(payload.error || tr().applyError, true);
+    return;
+  }
+  openCustomModal(payload.spec);
+};
+
+window.__onCustomActionFinished = (res) => {
+  const t = tr();
+  isCustomSaving = false;
+  btnCustomSave.disabled = false;
+  btnCustomSave.textContent = t.save;
+
+  if (res.action === "delete") {
+    busyIds.clear();
+  }
+
+  if (!res.ok) {
+    if (res.action === "save" && !customModal.hidden) {
+      showCustomError(res.error || t.applyError);
+    } else {
+      showToast(res.error || t.applyError, true);
+      renderContextList();
+    }
+    return;
+  }
+
+  if (res.action === "save") {
+    closeCustomModal();
+    showToast(t.customSaved);
+    const targetScope = res.scope || activeScope;
+    requestScan(targetScope, targetScope === activeScope);
+  } else {
+    showToast(t.customDeleted);
+    requestScan(activeScope, true);
+  }
+  post({ type: "list_backups" });
 };
 
 window.__onNavigationState = (state) => {
@@ -1561,6 +2266,7 @@ extInput.addEventListener("keydown", (e) => {
 
 ctxSearch.addEventListener("input", renderContextList);
 btnRefreshCtx.addEventListener("click", () => requestScan(activeScope));
+btnAddCustom.addEventListener("click", () => openCustomModal({ scope: activeScope }));
 
 btnShiftPreview.addEventListener("click", () => {
   shiftPreview = !shiftPreview;
@@ -1592,7 +2298,18 @@ ctxList.addEventListener("click", (e) => {
     post({ type: "clean_orphaned_blocked" });
     return;
   }
-  if (e.target.closest("[data-switch]")) return;
+  const editBtn = e.target.closest("[data-edit-custom]");
+  if (editBtn) {
+    post({ type: "get_custom_item", registry_path: editBtn.dataset.editCustom });
+    return;
+  }
+  const delBtn = e.target.closest("[data-delete-custom]");
+  if (delBtn) {
+    const item = currentItems.find((x) => x.id === delBtn.dataset.deleteCustom);
+    if (item) openDeleteCustomConfirm(item);
+    return;
+  }
+  if (e.target.closest("[data-switch], [data-no-expand]")) return;
   const main = e.target.closest(".item-main");
   if (!main) return;
   const block = main.closest(".item-block");
@@ -1623,6 +2340,157 @@ mockMenu.addEventListener("click", (e) => {
   if (!item) return;
   const row = ctxList.querySelector(`.item-block[data-id="${CSS.escape(item.dataset.id)}"]`);
   if (row) row.scrollIntoView({ block: "center", behavior: "smooth" });
+});
+
+customModeButtons.forEach((btn) => btn.addEventListener("click", () => {
+  if (!customDraft || isCustomSaving) return;
+  customDraft.is_submenu = btn.dataset.mode === "submenu";
+  showCustomError("");
+  syncCustomModeUI();
+}));
+
+customPosButtons.forEach((btn) => btn.addEventListener("click", () => {
+  if (!customDraft || isCustomSaving) return;
+  customDraft.position = btn.dataset.pos;
+  setSegmented(customPosButtons, customPosThumb, customDraft.position, "pos");
+}));
+
+customScopeSelect.addEventListener("change", () => {
+  if (!customDraft) return;
+  const prevDefault = defaultArgForScope(customDraft.scope);
+  customDraft.scope = customScopeSelect.value;
+  customExtInput.hidden = customDraft.scope !== "ext";
+  const nextDefault = defaultArgForScope(customDraft.scope);
+  if (customArgsInput.value.trim() === prevDefault) {
+    customArgsInput.value = nextDefault;
+    customDraft.arguments = nextDefault;
+  }
+  renderCustomArgHelpers();
+  if (customDraft.is_submenu) {
+    renderCustomSubcommands();
+  }
+});
+
+customIconInput.addEventListener("input", () => {
+  if (!customDraft) return;
+  customDraft.icon = customIconInput.value;
+  scheduleIconPreview("main", customIconInput.value, false);
+});
+
+customExeInput.addEventListener("input", () => {
+  if (customDraft) customDraft.executable = customExeInput.value;
+});
+
+customArgsInput.addEventListener("input", () => {
+  if (customDraft) customDraft.arguments = customArgsInput.value;
+});
+
+btnPickCustomExe.addEventListener("click", () => {
+  requestFilePicker({ type: "main_exe" }, "executable", customExeInput.value);
+});
+
+btnPickCustomIcon.addEventListener("click", () => {
+  requestFilePicker(
+    { type: "main_icon" },
+    "icon",
+    customIconInput.value || customExeInput.value
+  );
+});
+
+customArgChips.addEventListener("click", (e) => {
+  const chip = e.target.closest("[data-arg-token]");
+  if (!chip) return;
+  insertTokenAtCursor(customArgsInput, chip.dataset.argToken);
+});
+
+btnAddSubcommand.addEventListener("click", () => {
+  if (!customDraft || isCustomSaving || customDraft.subcommands.length >= MAX_SUBCOMMANDS) return;
+  customDraft.subcommands.push({
+    _uid: nextSeq("sub"),
+    title: "",
+    executable: "",
+    arguments: defaultArgForScope(customScopeSelect.value),
+    icon: "",
+    _iconUrl: null
+  });
+  showCustomError("");
+  renderCustomSubcommands();
+  const lastTitle = customSubList.querySelector('.subcmd-card:last-child [data-sub-field="title"]');
+  if (lastTitle) lastTitle.focus();
+});
+
+customSubList.addEventListener("input", (e) => {
+  if (!customDraft) return;
+  const input = e.target.closest("[data-sub-field]");
+  if (!input) return;
+  const card = input.closest(".subcmd-card");
+  if (!card) return;
+  const sub = customDraft.subcommands.find((s) => s._uid === card.dataset.subUid);
+  if (!sub) return;
+  const field = input.dataset.subField;
+  sub[field] = input.value;
+  if (field === "icon") {
+    scheduleIconPreview(`sub:${sub._uid}`, input.value, false);
+  }
+});
+
+customSubList.addEventListener("click", (e) => {
+  if (!customDraft || isCustomSaving) return;
+  const card = e.target.closest(".subcmd-card");
+  if (!card) return;
+  const uid = card.dataset.subUid;
+  const idx = customDraft.subcommands.findIndex((s) => s._uid === uid);
+  if (idx < 0) return;
+
+  const moveBtn = e.target.closest("[data-sub-move]");
+  if (moveBtn) {
+    const delta = Number(moveBtn.dataset.subMove);
+    const nextIdx = idx + delta;
+    if (nextIdx >= 0 && nextIdx < customDraft.subcommands.length) {
+      const [moved] = customDraft.subcommands.splice(idx, 1);
+      customDraft.subcommands.splice(nextIdx, 0, moved);
+      renderCustomSubcommands();
+    }
+    return;
+  }
+
+  if (e.target.closest("[data-sub-remove]")) {
+    customDraft.subcommands.splice(idx, 1);
+    renderCustomSubcommands();
+    return;
+  }
+
+  const pickBtn = e.target.closest("[data-sub-pick]");
+  if (pickBtn) {
+    const sub = customDraft.subcommands[idx];
+    const kind = pickBtn.dataset.subPick;
+    requestFilePicker(
+      { type: kind === "icon" ? "sub_icon" : "sub_exe", uid },
+      kind,
+      kind === "icon" ? (sub.icon || sub.executable) : sub.executable
+    );
+    return;
+  }
+
+  const argBtn = e.target.closest("[data-sub-arg]");
+  if (argBtn) {
+    const argsInput = card.querySelector('[data-sub-field="arguments"]');
+    if (argsInput) insertTokenAtCursor(argsInput, argBtn.dataset.subArg);
+  }
+});
+
+btnCustomCancel.addEventListener("click", closeCustomModal);
+customModal.addEventListener("click", (e) => {
+  if (e.target === customModal) closeCustomModal();
+});
+btnCustomSave.addEventListener("click", () => {
+  if (isCustomSaving) return;
+  const spec = buildValidatedCustomSpec();
+  if (!spec) return;
+  isCustomSaving = true;
+  btnCustomSave.disabled = true;
+  btnCustomSave.textContent = tr().saving;
+  post({ type: "save_custom_item", spec });
 });
 
 btnRefreshNav.addEventListener("click", () => requestNavScan(false));
@@ -1733,14 +2601,25 @@ bakList.addEventListener("click", (e) => {
 btnOpenBackups.addEventListener("click", () => post({ type: "open_backups_folder" }));
 btnRefreshBak.addEventListener("click", () => post({ type: "list_backups" }));
 
-btnConfirmCancel.addEventListener("click", closeCriticalConfirm);
+btnConfirmCancel.addEventListener("click", closeConfirmModal);
 btnConfirmOk.addEventListener("click", () => {
   const fn = pendingConfirmAction;
-  closeCriticalConfirm();
+  closeConfirmModal();
   if (fn) fn();
 });
 confirmModal.addEventListener("click", (e) => {
-  if (e.target === confirmModal) closeCriticalConfirm();
+  if (e.target === confirmModal) closeConfirmModal();
+});
+
+window.addEventListener("keydown", (e) => {
+  if (e.key !== "Escape") return;
+  if (!confirmModal.hidden) {
+    closeConfirmModal();
+  } else if (!navResetModal.hidden) {
+    closeNavResetModal();
+  } else if (!customModal.hidden) {
+    closeCustomModal();
+  }
 });
 
 langButtons.forEach((btn) => btn.addEventListener("click", () => {

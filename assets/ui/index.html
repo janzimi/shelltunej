@@ -105,6 +105,10 @@
                 <input type="text" class="search-input" id="ctx-search" />
               </div>
               <span class="stats-pill" id="ctx-stats">0</span>
+              <button type="button" class="btn btn-sm btn-primary" id="btn-add-custom">
+                <svg viewBox="0 0 24 24"><line x1="12" y1="5" x2="12" y2="19" /><line x1="5" y1="12" x2="19" y2="12" /></svg>
+                <span data-i18n="addCustom"></span>
+              </button>
               <button type="button" class="btn-icon" id="btn-refresh-ctx" data-i18n-title="refresh">
                 <svg viewBox="0 0 24 24"><polyline points="23 4 23 10 17 10" /><path d="M20.49 15a9 9 0 1 1-2.12-9.36L23 10" /></svg>
               </button>
@@ -249,7 +253,7 @@
           <div class="modal-icon">
             <svg viewBox="0 0 24 24"><path d="M12 9v4"/><path d="M12 17h.01"/><path d="M10.29 3.86L1.82 18a2 2 0 0 0 1.71 3h16.94a2 2 0 0 0 1.71-3L13.71 3.86a2 2 0 0 0-3.42 0z"/></svg>
           </div>
-          <div class="modal-title" data-i18n="criticalModalTitle"></div>
+          <div class="modal-title" id="confirm-modal-title" data-i18n="criticalModalTitle"></div>
         </div>
         <div class="modal-body">
           <div class="modal-item-name" id="confirm-item-name"></div>
@@ -284,6 +288,116 @@
         <div class="modal-actions">
           <button type="button" class="btn" id="btn-nav-reset-cancel" data-i18n="cancel"></button>
           <button type="button" class="btn btn-primary" id="btn-nav-reset-ok" data-i18n="navResetConfirm"></button>
+        </div>
+      </div>
+    </div>
+
+    <div class="modal-backdrop" id="custom-modal" hidden>
+      <div class="modal-card modal-wide">
+        <div class="modal-head modal-head-between">
+          <div class="modal-title" id="custom-modal-title"></div>
+          <span class="os-pill">HKCU</span>
+        </div>
+
+        <div class="custom-form-scroll">
+          <div class="segmented segmented-2" id="custom-mode-seg" role="radiogroup">
+            <div class="segmented-thumb" id="custom-mode-thumb"></div>
+            <button type="button" data-mode="single" data-i18n="customModeSingle"></button>
+            <button type="button" data-mode="submenu" data-i18n="customModeSubmenu"></button>
+          </div>
+
+          <div class="form-grid-2">
+            <div class="form-field">
+              <label class="field-label" for="custom-title" data-i18n="customFieldTitle"></label>
+              <input type="text" class="field-input" id="custom-title" maxlength="120" />
+            </div>
+
+            <div class="form-field">
+              <label class="field-label" for="custom-scope" data-i18n="customFieldScope"></label>
+              <div class="scope-input-row">
+                <select class="field-select" id="custom-scope">
+                  <option value="all_files" data-i18n="scopeAllFiles"></option>
+                  <option value="directory" data-i18n="scopeDirectory"></option>
+                  <option value="directory_background" data-i18n="scopeDirBg"></option>
+                  <option value="drive" data-i18n="scopeDrive"></option>
+                  <option value="desktop_background" data-i18n="scopeDesktop"></option>
+                  <option value="recycle_bin" data-i18n="scopeRecycleBin"></option>
+                  <option value="ext" data-i18n="customScopeExt"></option>
+                </select>
+                <input type="text" class="field-input field-ext" id="custom-ext" placeholder=".jpg" maxlength="32" hidden />
+              </div>
+            </div>
+          </div>
+
+          <div class="form-field">
+            <label class="field-label" for="custom-icon" data-i18n="customFieldIcon"></label>
+            <div class="input-group">
+              <div class="icon-preview-box" id="custom-icon-preview"></div>
+              <input type="text" class="field-input" id="custom-icon" />
+              <button type="button" class="btn btn-sm" id="btn-pick-custom-icon" data-i18n="browse"></button>
+            </div>
+          </div>
+
+          <div id="custom-single-section" class="custom-section">
+            <div class="form-field">
+              <label class="field-label" for="custom-exe" data-i18n="customFieldExe"></label>
+              <div class="input-group">
+                <input type="text" class="field-input" id="custom-exe" />
+                <button type="button" class="btn btn-sm" id="btn-pick-custom-exe" data-i18n="browse"></button>
+              </div>
+            </div>
+
+            <div class="form-field">
+              <label class="field-label" for="custom-args" data-i18n="customFieldArgs"></label>
+              <input type="text" class="field-input field-mono" id="custom-args" />
+              <div class="chip-row" id="custom-arg-chips"></div>
+              <div class="field-hint" id="custom-arg-hint"></div>
+            </div>
+          </div>
+
+          <div id="custom-submenu-section" class="custom-section" hidden>
+            <div class="subcmd-head">
+              <span class="field-label" data-i18n="customSubcommands"></span>
+              <div class="subcmd-head-right">
+                <span class="stats-pill" id="custom-sub-count">0 / 16</span>
+                <button type="button" class="btn btn-sm" id="btn-add-subcommand">
+                  <svg viewBox="0 0 24 24"><line x1="12" y1="5" x2="12" y2="19" /><line x1="5" y1="12" x2="19" y2="12" /></svg>
+                  <span data-i18n="customAddSub"></span>
+                </button>
+              </div>
+            </div>
+            <div class="subcmd-list" id="custom-sub-list"></div>
+          </div>
+
+          <div class="custom-options-row">
+            <div class="form-field">
+              <span class="field-label" data-i18n="customFieldPosition"></span>
+              <div class="segmented segmented-compact" id="custom-pos-seg" role="radiogroup">
+                <div class="segmented-thumb" id="custom-pos-thumb"></div>
+                <button type="button" data-pos="" data-i18n="customPosDefault"></button>
+                <button type="button" data-pos="Top" data-i18n="customPosTop"></button>
+                <button type="button" data-pos="Bottom" data-i18n="customPosBottom"></button>
+              </div>
+            </div>
+
+            <div class="modal-check-row compact-check-row">
+              <div class="row-text">
+                <span class="row-title" data-i18n="customFieldShift"></span>
+                <span class="row-caption" data-i18n="customFieldShiftDesc"></span>
+              </div>
+              <label class="switch">
+                <input type="checkbox" id="custom-extended" />
+                <span class="track"><span class="thumb"></span></span>
+              </label>
+            </div>
+          </div>
+
+          <div class="form-error" id="custom-form-error" hidden></div>
+        </div>
+
+        <div class="modal-actions">
+          <button type="button" class="btn" id="btn-custom-cancel" data-i18n="cancel"></button>
+          <button type="button" class="btn btn-primary" id="btn-custom-save" data-i18n="save"></button>
         </div>
       </div>
     </div>
