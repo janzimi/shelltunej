@@ -114,7 +114,93 @@ pub fn lookup_win11_meta(clsid: &str) -> Option<Win11KnownMeta> {
             desc_en: "Shows which processes are locking the selected file or folder.",
             risk: RiskLevel::Safe,
         }),
+        "{1C6DF0C0-192A-4451-BE36-6A59A86A692E}" => Some(Win11KnownMeta {
+            title_ru: "Открыть с помощью Code",
+            title_en: "Open with Code",
+            desc_ru: "Открывает выбранный файл или папку в Visual Studio Code.",
+            desc_en: "Opens the selected file or folder in Visual Studio Code.",
+            risk: RiskLevel::Safe,
+        }),
         _ => None,
+    }
+}
+
+fn item_type_matches_category(item_type_lower: &str, scope_id: &str) -> bool {
+    match scope_id {
+        "images" => matches!(
+            item_type_lower,
+            r"systemfileassociations\image"
+                | ".jpg"
+                | ".jpeg"
+                | ".jpe"
+                | ".jfif"
+                | ".png"
+                | ".webp"
+                | ".bmp"
+                | ".dib"
+                | ".gif"
+                | ".tif"
+                | ".tiff"
+                | ".heic"
+                | ".heif"
+                | ".hif"
+                | ".avif"
+                | ".ico"
+                | ".jxl"
+                | ".svg"
+                | ".raw"
+                | ".dng"
+        ),
+        "videos" => matches!(
+            item_type_lower,
+            r"systemfileassociations\video"
+                | ".mp4"
+                | ".mkv"
+                | ".avi"
+                | ".mov"
+                | ".wmv"
+                | ".webm"
+                | ".m4v"
+                | ".mpg"
+                | ".mpeg"
+                | ".flv"
+                | ".3gp"
+                | ".ts"
+        ),
+        "audio" => matches!(
+            item_type_lower,
+            r"systemfileassociations\audio"
+                | ".mp3"
+                | ".wav"
+                | ".flac"
+                | ".ogg"
+                | ".m4a"
+                | ".aac"
+                | ".wma"
+                | ".opus"
+                | ".mid"
+                | ".midi"
+        ),
+        "documents" => matches!(
+            item_type_lower,
+            r"systemfileassociations\document"
+                | r"systemfileassociations\text"
+                | ".docx"
+                | ".doc"
+                | ".xlsx"
+                | ".xls"
+                | ".pptx"
+                | ".ppt"
+                | ".pdf"
+                | ".txt"
+                | ".rtf"
+                | ".odt"
+                | ".ods"
+                | ".odp"
+                | ".csv"
+                | ".md"
+        ),
+        _ => false,
     }
 }
 
@@ -132,6 +218,9 @@ pub fn entry_matches_scope(entry: &Win11MenuEntry, scope_id: &str) -> bool {
             "desktop_background" => t == "desktopbackground" || t == r"directory\background",
             "drive" => t == "drive" || t == "folder" || t == "allfilesystemobjects",
             "recycle_bin" => t == r"clsid\{645ff040-5081-101b-9f08-00aa002f954e}",
+            "images" | "videos" | "audio" | "documents" => {
+                item_type_matches_category(&t, scope_id)
+            }
             other => {
                 if let Some(ext) = other.strip_prefix("ext:") {
                     t == ext.to_ascii_lowercase()
@@ -884,7 +973,17 @@ mod tests {
         };
         assert!(entry_matches_scope(&entry, "win11_all"));
         assert!(entry_matches_scope(&entry, "ext:.jpg"));
+        assert!(entry_matches_scope(&entry, "images"));
+        assert!(!entry_matches_scope(&entry, "videos"));
+        assert!(!entry_matches_scope(&entry, "audio"));
+        assert!(!entry_matches_scope(&entry, "documents"));
         assert!(!entry_matches_scope(&entry, "all_files"));
+        let wildcard_entry = Win11MenuEntry {
+            item_types: vec!["*".into()],
+            ..entry.clone()
+        };
+        assert!(entry_matches_scope(&wildcard_entry, "all_files"));
+        assert!(!entry_matches_scope(&wildcard_entry, "images"));
         assert_eq!(summarize_win11_scopes(&entry.item_types), vec![".bmp, .jpg (+2)"]);
         assert_eq!(lookup_win11_meta(&entry.clsid).unwrap().title_ru, "Изменить в Paint");
         assert!(lookup_win11_meta("{E2BF9676-5F8F-435C-97EB-11607A5BEDF7}").is_none());

@@ -9,7 +9,7 @@ pub use shell::{
 };
 
 use core::ffi::c_void;
-use windows_sys::Win32::Foundation::{CloseHandle, HANDLE, HWND};
+use windows_sys::Win32::Foundation::{CloseHandle, HANDLE, HWND, LPARAM, LRESULT, WPARAM};
 use windows_sys::Win32::Globalization::GetUserDefaultUILanguage;
 use windows_sys::Win32::Graphics::Gdi::{
     RedrawWindow, RDW_ALLCHILDREN, RDW_INVALIDATE, RDW_UPDATENOW,
@@ -19,8 +19,9 @@ use windows_sys::Win32::Security::{
 };
 use windows_sys::Win32::System::Threading::{GetCurrentProcess, OpenProcessToken};
 use windows_sys::Win32::UI::WindowsAndMessaging::{
-    GetWindowLongW, SetWindowLongW, SetWindowPos, GWL_STYLE, SWP_FRAMECHANGED, SWP_NOACTIVATE,
-    SWP_NOMOVE, SWP_NOSIZE, SWP_NOZORDER, WS_MAXIMIZEBOX, WS_MINIMIZEBOX,
+    GetWindowLongW, RegisterWindowMessageW, SetWindowLongW, SetWindowPos, GWL_STYLE,
+    SWP_FRAMECHANGED, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, SWP_NOZORDER, WM_NCDESTROY,
+    WS_MAXIMIZEBOX, WS_MINIMIZEBOX,
 };
 
 #[repr(C)]
@@ -51,6 +52,33 @@ extern "system" {
 #[link(name = "kernel32")]
 extern "system" {
     fn ExpandEnvironmentStringsW(lp_src: *const u16, lp_dst: *mut u16, n_size: u32) -> u32;
+}
+
+const TASKBAR_GUARD_SUBCLASS_ID: usize = 0x5354_4A01;
+
+type SubclassProc = unsafe extern "system" fn(
+    hwnd: HWND,
+    umsg: u32,
+    wparam: WPARAM,
+    lparam: LPARAM,
+    uid_subclass: usize,
+    dw_ref_data: usize,
+) -> LRESULT;
+
+#[link(name = "comctl32")]
+extern "system" {
+    fn SetWindowSubclass(
+        hwnd: HWND,
+        pfn_subclass: SubclassProc,
+        uid_subclass: usize,
+        dw_ref_data: usize,
+    ) -> i32;
+    fn RemoveWindowSubclass(
+        hwnd: HWND,
+        pfn_subclass: SubclassProc,
+        uid_subclass: usize,
+    ) -> i32;
+    fn DefSubclassProc(hwnd: HWND, umsg: u32, wparam: WPARAM, lparam: LPARAM) -> LRESULT;
 }
 
 #[derive(Debug, Clone, Copy)]
@@ -199,9 +227,59 @@ pub fn force_redraw(hwnd_raw: isize) {
     }
 }
 
+fn taskbar_created_message_id() -> u32 {
+    let name = to_wide("TaskbarCreated");
+    unsafe { RegisterWindowMessageW(name.as_ptr()) }
+}
+
+unsafe extern "system" fn taskbar_guard_subclass_proc(
+    hwnd: HWND,
+    umsg: u32,
+    wparam: WPARAM,
+    lparam: LPARAM,
+    uid_subclass: usize,
+    dw_ref_data: usize,
+) -> LRESULT {
+    if dw_ref_data != 0 && umsg == dw_ref_data as u32 {
+        return 0;
+    }
+    if umsg == WM_NCDESTROY {
+        RemoveWindowSubclass(hwnd, taskbar_guard_subclass_proc, uid_subclass);
+    }
+    DefSubclassProc(hwnd, umsg, wparam, lparam)
+}
+
+pub fn install_taskbar_restart_guard(hwnd_raw: isize) -> bool {
+    if hwnd_raw == 0 {
+        return false;
+    }
+    let msg_id = taskbar_created_message_id();
+    if msg_id == 0 {
+        return false;
+    }
+    let hwnd = hwnd_raw as *mut c_void as HWND;
+    unsafe {
+        SetWindowSubclass(
+            hwnd,
+            taskbar_guard_subclass_proc,
+            TASKBAR_GUARD_SUBCLASS_ID,
+            msg_id as usize,
+        ) != 0
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn registers_taskbar_created_message_and_rejects_null_hwnd() {
+        let id1 = taskbar_created_message_id();
+        let id2 = taskbar_created_message_id();
+        assert!((0xC000..=0xFFFF).contains(&id1), "unexpected msg id: {id1:#x}");
+        assert_eq!(id1, id2);
+        assert!(!install_taskbar_restart_guard(0));
+    }
 
     #[test]
     fn resolves_shell32_mui_string() {

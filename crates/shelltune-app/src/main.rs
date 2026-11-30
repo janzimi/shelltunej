@@ -12,9 +12,10 @@ use shelltune_core::{
     CustomItemSpec, NavigationState, OrphanBlockedEntry, RegMutation, Win11ClassicMenuStatus,
 };
 use shelltune_interop::{
-    enable_window_controls, extract_icon_png, force_redraw, is_elevated, local_timestamp,
-    open_folder, pick_file_dialog, restart_explorer, reveal_in_explorer, run_elevated_and_wait,
-    system_language, windows_version, ElevationOutcome, FilePickerKind,
+    enable_window_controls, extract_icon_png, force_redraw, install_taskbar_restart_guard,
+    is_elevated, local_timestamp, open_folder, pick_file_dialog, restart_explorer,
+    reveal_in_explorer, run_elevated_and_wait, system_language, windows_version, ElevationOutcome,
+    FilePickerKind,
 };
 use std::borrow::Cow;
 use std::collections::HashMap;
@@ -642,6 +643,8 @@ fn main() {
         })
         .build(&window)
         .expect("failed to create webview");
+
+    install_taskbar_restart_guard(window.hwnd());
 
     let fallback_proxy = proxy.clone();
     std::thread::spawn(move || {

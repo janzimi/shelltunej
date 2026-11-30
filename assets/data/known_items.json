@@ -134,6 +134,51 @@
       "risk": "safe",
       "desc_ru": "Устанавливает выбранное изображение фоном рабочего стола.",
       "desc_en": "Sets the selected image as desktop wallpaper."
+    },
+    "new": {
+      "risk": "safe",
+      "desc_ru": "Создаёт новый документ на основе выбранного файла или шаблона.",
+      "desc_en": "Creates a new document based on the selected file or template."
+    },
+    "enqueue": {
+      "risk": "safe",
+      "desc_ru": "Добавляет выбранный медиафайл или папку в список воспроизведения проигрывателя.",
+      "desc_en": "Adds the selected media file or folder to the player's playlist."
+    },
+    "play": {
+      "risk": "safe",
+      "desc_ru": "Запускает воспроизведение медиафайла или папки в проигрывателе.",
+      "desc_en": "Starts playback of the media file or folder in the player."
+    },
+    "3d edit": {
+      "risk": "safe",
+      "desc_ru": "Открывает изображение в редакторе Paint 3D.",
+      "desc_en": "Opens the image in Paint 3D."
+    },
+    "openasreadonly": {
+      "risk": "safe",
+      "desc_ru": "Открывает документ в режиме «только для чтения».",
+      "desc_en": "Opens the document in read-only mode."
+    },
+    "viewprotected": {
+      "risk": "safe",
+      "desc_ru": "Открывает документ в защищённом режиме просмотра Office.",
+      "desc_en": "Opens the document in Office Protected View."
+    },
+    "opennewtab": {
+      "risk": "caution",
+      "desc_ru": "Открывает папку или диск в новой вкладке Проводника.",
+      "desc_en": "Opens the folder or drive in a new File Explorer tab."
+    },
+    "printto": {
+      "risk": "caution",
+      "desc_ru": "Служебный глагол печати для отправки файла на конкретный принтер.",
+      "desc_en": "Service print verb used when routing a file to a specific printer."
+    },
+    "updateencryptionsettings": {
+      "risk": "caution",
+      "desc_ru": "Корпоративный пункт смены владельца файла (Windows Information Protection).",
+      "desc_en": "Enterprise file ownership option (Windows Information Protection)."
     }
   },
   "clsids": {
@@ -248,6 +293,55 @@
       "title_en": "Encryption Menu (EFS)",
       "desc_ru": "Системный пункт шифрования файлов и папок средствами NTFS (EFS).",
       "desc_en": "Built-in NTFS file and folder encryption (EFS) context menu."
+    },
+    "{7AD84985-87B4-4A16-BE58-8B72A5B390F7}": {
+      "risk": "safe",
+      "title_ru": "Передать на устройство",
+      "title_en": "Cast to Device",
+      "desc_ru": "Трансляция фото, видео и аудио на сетевые устройства DLNA/Miracast. Отключение убирает пункт сразу со всех медиафайлов.",
+      "desc_en": "Streams photos, video, and audio to DLNA/Miracast devices. Disabling hides it across all media types."
+    },
+    "{FFE2A43C-56B9-4BF5-9A79-CC6D4285608A}": {
+      "risk": "safe",
+      "title_ru": "Повернуть вправо / влево",
+      "title_en": "Rotate right / left",
+      "desc_ru": "Системное расширение ShellImagePreview: добавляет пункты «Повернуть вправо» и «Повернуть влево» для изображений.",
+      "desc_en": "Built-in ShellImagePreview handler that provides Rotate right and Rotate left for images."
+    },
+    "{470C0EBD-5D73-4D58-9CED-E91E22E23282}": {
+      "risk": "safe",
+      "title_ru": "Закрепить на начальном экране",
+      "title_en": "Pin to Start",
+      "desc_ru": "Системный пункт закрепления папок и файлов на начальном экране «Пуск».",
+      "desc_en": "Built-in option to pin folders and files to the Start menu."
+    },
+    "{F1B9284F-E9DC-4E68-9D7E-42362A59F0FD}": {
+      "risk": "safe",
+      "title_ru": "Добавить в список Windows Media Player",
+      "title_en": "Add to Windows Media Player list",
+      "desc_ru": "COM-расширение добавления медиафайлов в очередь проигрывателя Windows Media.",
+      "desc_en": "COM handler that adds media files to the Windows Media Player playlist."
+    },
+    "{CE3FB1D1-02AE-4A5F-A6E9-D9F1B4073E6C}": {
+      "risk": "safe",
+      "title_ru": "Воспроизвести в Windows Media Player",
+      "title_en": "Play with Windows Media Player",
+      "desc_ru": "COM-расширение воспроизведения медиафайлов в проигрывателе Windows Media.",
+      "desc_en": "COM handler that plays media files with Windows Media Player."
+    },
+    "{E61BF828-5E63-4287-BEF1-60B1A4FDE0E3}": {
+      "risk": "safe",
+      "title_ru": "Рабочие папки (Work Folders)",
+      "title_en": "Work Folders",
+      "desc_ru": "Системное расширение синхронизации корпоративных рабочих папок Windows.",
+      "desc_en": "Built-in Windows Work Folders synchronization context menu."
+    },
+    "{9C07BBBF-0A68-41AD-9C61-7C4EC676D4D6}": {
+      "risk": "safe",
+      "title_ru": "Kaspersky Anti-Virus",
+      "title_en": "Kaspersky Anti-Virus",
+      "desc_ru": "Ручная проверка файлов и репутации в KSN через меню Проводника. Защита в реальном времени не отключается.",
+      "desc_en": "On-demand file and KSN reputation scan from Explorer. Real-time protection stays active."
     }
   }
 }

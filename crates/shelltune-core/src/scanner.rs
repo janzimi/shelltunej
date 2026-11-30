@@ -23,6 +23,10 @@ pub enum ContextScope {
     DesktopBackground,
     Drive,
     RecycleBin,
+    Images,
+    Videos,
+    Audio,
+    Documents,
     Win11All,
     Extension(String),
 }
@@ -47,6 +51,10 @@ impl ContextScope {
             "desktop_background" => ContextScope::DesktopBackground,
             "drive" => ContextScope::Drive,
             "recycle_bin" => ContextScope::RecycleBin,
+            "images" | "cat:images" => ContextScope::Images,
+            "videos" | "cat:videos" => ContextScope::Videos,
+            "audio" | "cat:audio" => ContextScope::Audio,
+            "documents" | "cat:documents" => ContextScope::Documents,
             "win11_all" => ContextScope::Win11All,
             other => {
                 let ext = other.strip_prefix("ext:").unwrap_or(other);
@@ -63,9 +71,93 @@ impl ContextScope {
             ContextScope::DesktopBackground => "desktop_background".to_string(),
             ContextScope::Drive => "drive".to_string(),
             ContextScope::RecycleBin => "recycle_bin".to_string(),
+            ContextScope::Images => "images".to_string(),
+            ContextScope::Videos => "videos".to_string(),
+            ContextScope::Audio => "audio".to_string(),
+            ContextScope::Documents => "documents".to_string(),
             ContextScope::Win11All => "win11_all".to_string(),
             ContextScope::Extension(ext) => format!("ext:{}", normalize_extension(ext)),
         }
+    }
+
+    fn category_definition(
+        &self,
+    ) -> Option<(&'static [(&'static str, &'static str)], &'static [&'static str])> {
+        match self {
+            ContextScope::Images => Some((
+                &[
+                    (r"SystemFileAssociations\image", "images"),
+                    (r"SystemFileAssociations\Directory.Image", "directory"),
+                ],
+                &[
+                    ".jpg", ".jpeg", ".png", ".webp", ".bmp", ".gif", ".tif", ".tiff", ".heic",
+                    ".ico",
+                ],
+            )),
+            ContextScope::Videos => Some((
+                &[
+                    (r"SystemFileAssociations\video", "videos"),
+                    (r"SystemFileAssociations\Directory.Video", "directory"),
+                ],
+                &[".mp4", ".mkv", ".avi", ".mov", ".wmv", ".webm", ".m4v"],
+            )),
+            ContextScope::Audio => Some((
+                &[
+                    (r"SystemFileAssociations\audio", "audio"),
+                    (r"SystemFileAssociations\Directory.Audio", "directory"),
+                ],
+                &[".mp3", ".wav", ".flac", ".ogg", ".m4a", ".aac", ".wma"],
+            )),
+            ContextScope::Documents => Some((
+                &[
+                    (r"SystemFileAssociations\document", "documents"),
+                    (r"SystemFileAssociations\text", "documents"),
+                ],
+                &[
+                    ".docx", ".doc", ".xlsx", ".xls", ".pptx", ".ppt", ".pdf", ".txt", ".rtf",
+                ],
+            )),
+            _ => None,
+        }
+    }
+
+    fn category_root_entries(&self) -> Vec<(String, BTreeSet<String>)> {
+        let Some((shared_roots, extensions)) = self.category_definition() else {
+            return Vec::new();
+        };
+        let mut entries: Vec<(String, BTreeSet<String>)> = Vec::new();
+        let mut index_by_lower: HashMap<String, usize> = HashMap::new();
+        let mut shared_set: HashSet<String> = HashSet::new();
+
+        for (root, origin) in shared_roots {
+            let lower = root.to_ascii_lowercase();
+            shared_set.insert(lower.clone());
+            if let Some(&idx) = index_by_lower.get(&lower) {
+                entries[idx].1.insert((*origin).to_string());
+            } else {
+                let idx = entries.len();
+                entries.push(((*root).to_string(), BTreeSet::from([(*origin).to_string()])));
+                index_by_lower.insert(lower, idx);
+            }
+        }
+
+        for ext in extensions {
+            for root in resolve_extension_roots(ext) {
+                let lower = root.to_ascii_lowercase();
+                if shared_set.contains(&lower) {
+                    continue;
+                }
+                if let Some(&idx) = index_by_lower.get(&lower) {
+                    entries[idx].1.insert((*ext).to_string());
+                } else {
+                    let idx = entries.len();
+                    entries.push((root, BTreeSet::from([(*ext).to_string()])));
+                    index_by_lower.insert(lower, idx);
+                }
+            }
+        }
+
+        entries
     }
 
     pub fn registry_roots(&self) -> Vec<String> {
@@ -87,13 +179,21 @@ impl ContextScope {
                 "AllFilesystemObjects".to_string(),
             ],
             ContextScope::RecycleBin => vec![RECYCLE_BIN_ROOT.to_string()],
+            ContextScope::Images
+            | ContextScope::Videos
+            | ContextScope::Audio
+            | ContextScope::Documents => self
+                .category_root_entries()
+                .into_iter()
+                .map(|(root, _)| root)
+                .collect(),
             ContextScope::Win11All => Vec::new(),
             ContextScope::Extension(ext) => resolve_extension_roots(ext),
         }
     }
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum RegistryHive {
     Hkcu,
@@ -142,6 +242,8 @@ pub struct ContextMenuItem {
     pub scope_root: String,
     pub key_name: String,
     pub registry_path: String,
+    #[serde(default)]
+    pub extra_registry_paths: Vec<String>,
     pub title: String,
     pub title_ru: Option<String>,
     pub title_en: Option<String>,
@@ -714,35 +816,51 @@ fn resolve_shellex_icon(
     None
 }
 
+fn collect_clsid_handlers_for_root(
+    scope_id: &str,
+    root: &str,
+    map: &mut HashMap<String, BTreeSet<String>>,
+) {
+    for hive in [RegistryHive::Hkcu, RegistryHive::Hklm] {
+        let handlers_path = format!(r"Software\Classes\{root}\shellex\ContextMenuHandlers");
+        let Ok(handlers_key) = hive
+            .root_key()
+            .open_subkey_with_flags(&handlers_path, KEY_READ)
+        else {
+            continue;
+        };
+        for name in handlers_key.enum_keys().flatten() {
+            let Ok(sub) = handlers_key.open_subkey_with_flags(&name, KEY_READ) else {
+                continue;
+            };
+            let clsid = if is_clsid(name.trim()) {
+                name.trim().to_ascii_uppercase()
+            } else {
+                match sub.get_value::<String, _>("") {
+                    Ok(v) if is_clsid(v.trim()) => v.trim().to_ascii_uppercase(),
+                    _ => continue,
+                }
+            };
+            map.entry(clsid).or_default().insert(scope_id.to_string());
+        }
+    }
+}
+
 fn collect_clsid_scope_map() -> HashMap<String, BTreeSet<String>> {
     let mut map: HashMap<String, BTreeSet<String>> = HashMap::new();
     for scope in ContextScope::base_scopes() {
         let scope_id = scope.id();
         for root in scope.registry_roots() {
-            for hive in [RegistryHive::Hkcu, RegistryHive::Hklm] {
-                let handlers_path = format!(r"Software\Classes\{root}\shellex\ContextMenuHandlers");
-                let Ok(handlers_key) = hive
-                    .root_key()
-                    .open_subkey_with_flags(&handlers_path, KEY_READ)
-                else {
-                    continue;
-                };
-                for name in handlers_key.enum_keys().flatten() {
-                    let Ok(sub) = handlers_key.open_subkey_with_flags(&name, KEY_READ) else {
-                        continue;
-                    };
-                    let clsid = if is_clsid(name.trim()) {
-                        name.trim().to_ascii_uppercase()
-                    } else {
-                        match sub.get_value::<String, _>("") {
-                            Ok(v) if is_clsid(v.trim()) => v.trim().to_ascii_uppercase(),
-                            _ => continue,
-                        }
-                    };
-                    map.entry(clsid).or_default().insert(scope_id.clone());
-                }
-            }
+            collect_clsid_handlers_for_root(&scope_id, &root, &mut map);
         }
+    }
+    for (scope_id, root) in [
+        ("images", r"SystemFileAssociations\image"),
+        ("videos", r"SystemFileAssociations\video"),
+        ("audio", r"SystemFileAssociations\audio"),
+        ("documents", r"SystemFileAssociations\document"),
+    ] {
+        collect_clsid_handlers_for_root(scope_id, root, &mut map);
     }
     map
 }
@@ -925,6 +1043,7 @@ fn scan_shell_verbs(hive: RegistryHive, scope_root: &str, items: &mut Vec<Contex
             scope_root: scope_root.to_string(),
             key_name: verb_name,
             registry_path,
+            extra_registry_paths: Vec::new(),
             title,
             title_ru,
             title_en,
@@ -1038,6 +1157,7 @@ fn scan_shellex_handlers(
             scope_root: scope_root.to_string(),
             key_name: handler_name,
             registry_path,
+            extra_registry_paths: Vec::new(),
             title,
             title_ru,
             title_en,
@@ -1122,6 +1242,7 @@ fn scan_win11_items(
             scope_root: "Win11/MSIX".to_string(),
             key_name: entry.verb_id,
             registry_path,
+            extra_registry_paths: Vec::new(),
             title,
             title_ru,
             title_en,
@@ -1146,18 +1267,146 @@ fn scan_win11_items(
     }
 }
 
+fn format_category_origins(origins: &BTreeSet<String>) -> Vec<String> {
+    let mut named = Vec::new();
+    let mut exts = Vec::new();
+    for origin in origins {
+        if origin.starts_with('.') {
+            exts.push(origin.clone());
+        } else {
+            named.push(origin.clone());
+        }
+    }
+    if !exts.is_empty() {
+        if exts.len() <= 3 {
+            named.extend(exts);
+        } else {
+            let preview = exts[..2].join(", ");
+            named.push(format!("{preview} (+{})", exts.len() - 2));
+        }
+    }
+    named
+}
+
+fn verb_merge_signature(item: &ContextMenuItem) -> Option<(RegistryHive, String, String)> {
+    if item.is_custom || item.kind != ItemKind::ShellVerb {
+        return None;
+    }
+    let verb_lower = item.key_name.to_ascii_lowercase();
+    let target_id = if let Some(clsid) = item.clsid.as_deref() {
+        format!("clsid:{}", clsid.to_ascii_lowercase())
+    } else if let Some(cmd) = item.command.as_deref() {
+        let exe_lower = extract_exe_from_command(cmd)
+            .unwrap_or_else(|| cmd.trim().to_string())
+            .to_ascii_lowercase();
+        let is_generic_host = exe_lower.ends_with("rundll32.exe")
+            || exe_lower.ends_with("cmd.exe")
+            || exe_lower.ends_with("powershell.exe")
+            || exe_lower.ends_with("wscript.exe")
+            || exe_lower.ends_with("cscript.exe");
+        if is_generic_host {
+            format!("cmd:{}", cmd.trim().to_ascii_lowercase())
+        } else {
+            format!("exe:{exe_lower}")
+        }
+    } else if item.has_submenu {
+        format!("submenu:{}", item.title.to_ascii_lowercase())
+    } else {
+        return None;
+    };
+    Some((item.hive, verb_lower, target_id))
+}
+
+fn merge_category_verbs(
+    scope_id: &str,
+    raw_verbs: Vec<(ContextMenuItem, BTreeSet<String>)>,
+) -> Vec<ContextMenuItem> {
+    let mut merged: Vec<(ContextMenuItem, BTreeSet<String>)> = Vec::new();
+    let mut index_by_sig: HashMap<(RegistryHive, String, String), usize> = HashMap::new();
+
+    for (item, origins) in raw_verbs {
+        if let Some(sig) = verb_merge_signature(&item) {
+            if let Some(&idx) = index_by_sig.get(&sig) {
+                let (ref mut existing, ref mut existing_origins) = merged[idx];
+                let already_present = existing
+                    .registry_path
+                    .eq_ignore_ascii_case(&item.registry_path)
+                    || existing
+                        .extra_registry_paths
+                        .iter()
+                        .any(|p| p.eq_ignore_ascii_case(&item.registry_path));
+                if !already_present {
+                    existing.extra_registry_paths.push(item.registry_path);
+                }
+                existing_origins.extend(origins);
+                if item.enabled {
+                    existing.enabled = true;
+                    existing.disable_reason = DisableReason::None;
+                }
+                if !item.is_missing_binary {
+                    existing.is_missing_binary = false;
+                }
+                if !item.is_extended {
+                    existing.is_extended = false;
+                }
+                if existing.icon_source.is_none() {
+                    existing.icon_source = item.icon_source;
+                }
+                continue;
+            }
+            let idx = merged.len();
+            merged.push((item, origins));
+            index_by_sig.insert(sig, idx);
+        } else {
+            merged.push((item, origins));
+        }
+    }
+
+    merged
+        .into_iter()
+        .map(|(mut item, origins)| {
+            if !item.extra_registry_paths.is_empty() {
+                item.id = format!(
+                    "shell_cat:{}:{}:{}:{}",
+                    scope_id,
+                    item.hive.as_str(),
+                    item.scope_root,
+                    item.key_name
+                );
+            }
+            for tag in format_category_origins(&origins) {
+                if !item
+                    .shared_scopes
+                    .iter()
+                    .any(|s| s.eq_ignore_ascii_case(&tag))
+                {
+                    item.shared_scopes.push(tag);
+                }
+            }
+            item
+        })
+        .collect()
+}
+
 pub fn scan_context_menu(scope: &ContextScope) -> Vec<ContextMenuItem> {
     let blocked_hkcu = read_blocked_set(RegistryHive::Hkcu);
     let blocked_hklm = read_blocked_set(RegistryHive::Hklm);
 
     let mut items = Vec::new();
-    let roots = scope.registry_roots();
-    if !roots.is_empty() {
-        let clsid_scopes = collect_clsid_scope_map();
-        let mut seen_shellex_clsids = HashSet::new();
-        for root in roots {
+    let clsid_scopes = collect_clsid_scope_map();
+    let mut seen_shellex_clsids = HashSet::new();
+
+    if scope.category_definition().is_some() {
+        let mut raw_verbs: Vec<(ContextMenuItem, BTreeSet<String>)> = Vec::new();
+        for (root, origins) in scope.category_root_entries() {
             for hive in [RegistryHive::Hkcu, RegistryHive::Hklm] {
-                scan_shell_verbs(hive, &root, &mut items);
+                let mut found_verbs = Vec::new();
+                scan_shell_verbs(hive, &root, &mut found_verbs);
+                for verb in found_verbs {
+                    raw_verbs.push((verb, origins.clone()));
+                }
+
+                let before_len = items.len();
                 scan_shellex_handlers(
                     hive,
                     &root,
@@ -1167,6 +1416,30 @@ pub fn scan_context_menu(scope: &ContextScope) -> Vec<ContextMenuItem> {
                     &mut seen_shellex_clsids,
                     &mut items,
                 );
+                for added in &mut items[before_len..] {
+                    if added.shared_scopes.is_empty() {
+                        added.shared_scopes = format_category_origins(&origins);
+                    }
+                }
+            }
+        }
+        items.extend(merge_category_verbs(&scope.id(), raw_verbs));
+    } else {
+        let roots = scope.registry_roots();
+        if !roots.is_empty() {
+            for root in roots {
+                for hive in [RegistryHive::Hkcu, RegistryHive::Hklm] {
+                    scan_shell_verbs(hive, &root, &mut items);
+                    scan_shellex_handlers(
+                        hive,
+                        &root,
+                        &blocked_hkcu,
+                        &blocked_hklm,
+                        &clsid_scopes,
+                        &mut seen_shellex_clsids,
+                        &mut items,
+                    );
+                }
             }
         }
     }
@@ -1336,5 +1609,113 @@ mod tests {
             extract_exe_from_command("cmd.exe /c echo ok").as_deref(),
             Some("cmd.exe")
         );
+    }
+
+    #[test]
+    fn merges_same_target_category_verbs_and_keeps_distinct_apps_separate() {
+        assert_eq!(ContextScope::parse("images"), ContextScope::Images);
+        assert_eq!(ContextScope::parse("cat:videos"), ContextScope::Videos);
+        assert_eq!(ContextScope::parse("audio"), ContextScope::Audio);
+        assert_eq!(ContextScope::parse("documents"), ContextScope::Documents);
+
+        let make_verb =
+            |root: &str, key: &str, cmd: Option<&str>, clsid: Option<&str>, enabled: bool| {
+                ContextMenuItem {
+                    id: format!("shell:hklm:{root}:{key}"),
+                    kind: ItemKind::ShellVerb,
+                    hive: RegistryHive::Hklm,
+                    scope_root: root.to_string(),
+                    key_name: key.to_string(),
+                    registry_path: format!(r"Software\Classes\{root}\shell\{key}"),
+                    extra_registry_paths: Vec::new(),
+                    title: key.to_string(),
+                    title_ru: None,
+                    title_en: None,
+                    description_ru: String::new(),
+                    description_en: String::new(),
+                    risk: RiskLevel::Safe,
+                    enabled,
+                    disable_reason: if enabled {
+                        DisableReason::None
+                    } else {
+                        DisableReason::ProgrammaticAccessOnly
+                    },
+                    is_extended: false,
+                    is_default_verb: false,
+                    has_submenu: false,
+                    is_custom: false,
+                    position: None,
+                    requires_elevation: true,
+                    is_missing_binary: false,
+                    command: cmd.map(str::to_string),
+                    icon_source: None,
+                    clsid: clsid.map(str::to_string),
+                    dll_path: None,
+                    shared_scopes: Vec::new(),
+                }
+            };
+
+        let merged_images = merge_category_verbs(
+            "images",
+            vec![
+                (
+                    make_verb(
+                        r"SystemFileAssociations\.jpg",
+                        "setdesktopwallpaper",
+                        None,
+                        Some("{163FCC6C-2B70-4B18-8E38-64331124B049}"),
+                        false,
+                    ),
+                    BTreeSet::from([".jpg".to_string()]),
+                ),
+                (
+                    make_verb(
+                        r"SystemFileAssociations\.png",
+                        "setdesktopwallpaper",
+                        None,
+                        Some("{163FCC6C-2B70-4B18-8E38-64331124B049}"),
+                        true,
+                    ),
+                    BTreeSet::from([".png".to_string()]),
+                ),
+            ],
+        );
+        assert_eq!(merged_images.len(), 1);
+        assert!(merged_images[0].id.starts_with("shell_cat:images:"));
+        assert!(merged_images[0].enabled);
+        assert_eq!(merged_images[0].extra_registry_paths.len(), 1);
+        assert_eq!(
+            merged_images[0].shared_scopes,
+            vec![".jpg".to_string(), ".png".to_string()]
+        );
+
+        let merged_docs = merge_category_verbs(
+            "documents",
+            vec![
+                (
+                    make_verb(
+                        "Word.Document.12",
+                        "New",
+                        Some(r#""C:\Office\WINWORD.EXE" /n "%1""#),
+                        None,
+                        true,
+                    ),
+                    BTreeSet::from([".docx".to_string()]),
+                ),
+                (
+                    make_verb(
+                        "Excel.Sheet.12",
+                        "New",
+                        Some(r#""C:\Office\EXCEL.EXE" /t "%1""#),
+                        None,
+                        true,
+                    ),
+                    BTreeSet::from([".xlsx".to_string()]),
+                ),
+            ],
+        );
+        assert_eq!(merged_docs.len(), 2);
+        assert!(merged_docs[0].extra_registry_paths.is_empty());
+        assert!(merged_docs[1].extra_registry_paths.is_empty());
     }
 }

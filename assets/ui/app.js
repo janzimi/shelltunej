@@ -27,6 +27,12 @@ const I18N = {
     scopeDesktop: "Раб. стол",
     scopeRecycleBin: "Корзина",
     scopeWin11: "Win 11",
+    scopeTypes: "Типы",
+    scopeImagesShort: "Фото",
+    scopeImages: "Изображения",
+    scopeVideos: "Видео",
+    scopeAudio: "Аудио",
+    scopeDocuments: "Документы",
     searchPlaceholder: "Поиск по названию, пути или CLSID...",
     refresh: "Обновить список",
     addCustom: "Добавить",
@@ -116,6 +122,7 @@ const I18N = {
     orphanBlockedCleanUac: "Очистить (UAC)",
     orphanBlockedCleaning: "Очистка...",
     sharedPrefix: "Также влияет на:",
+    formatsPrefix: "Форматы:",
     detailReg: "Реестр",
     detailCmd: "Команда",
     detailDll: "DLL",
@@ -222,7 +229,11 @@ const I18N = {
       directory_background: "Фон папки",
       desktop_background: "Раб. стол",
       drive: "Диски",
-      recycle_bin: "Корзина"
+      recycle_bin: "Корзина",
+      images: "Изображения",
+      videos: "Видео",
+      audio: "Аудио",
+      documents: "Документы"
     }
   },
   en: {
@@ -244,6 +255,12 @@ const I18N = {
     scopeDesktop: "Desktop",
     scopeRecycleBin: "Recycle Bin",
     scopeWin11: "Win 11",
+    scopeTypes: "Types",
+    scopeImagesShort: "Images",
+    scopeImages: "Images",
+    scopeVideos: "Videos",
+    scopeAudio: "Audio",
+    scopeDocuments: "Documents",
     searchPlaceholder: "Search by title, path, or CLSID...",
     refresh: "Refresh list",
     addCustom: "Add",
@@ -333,6 +350,7 @@ const I18N = {
     orphanBlockedCleanUac: "Clean (UAC)",
     orphanBlockedCleaning: "Cleaning...",
     sharedPrefix: "Also affects:",
+    formatsPrefix: "Formats:",
     detailReg: "Registry",
     detailCmd: "Command",
     detailDll: "DLL",
@@ -439,7 +457,11 @@ const I18N = {
       directory_background: "Folder BG",
       desktop_background: "Desktop",
       drive: "Drives",
-      recycle_bin: "Recycle Bin"
+      recycle_bin: "Recycle Bin",
+      images: "Images",
+      videos: "Videos",
+      audio: "Audio",
+      documents: "Documents"
     }
   }
 };
@@ -495,8 +517,14 @@ const toastEl = document.getElementById("toast");
 const toastIconEl = document.getElementById("toast-icon");
 const toastTextEl = document.getElementById("toast-text");
 
+const CATEGORY_SCOPES = new Set(["images", "videos", "audio", "documents"]);
 const scopeButtons = [...document.querySelectorAll("#scope-bar .scope-chip")];
 const scopeWin11Btn = document.getElementById("scope-win11");
+const catDropdown = document.getElementById("cat-dropdown");
+const catBtn = document.getElementById("cat-btn");
+const catBtnLabel = document.getElementById("cat-btn-label");
+const catMenu = document.getElementById("cat-menu");
+const catItems = [...document.querySelectorAll("#cat-menu .cat-item")];
 const extBox = document.getElementById("ext-box");
 const extInput = document.getElementById("ext-input");
 const extGo = document.getElementById("ext-go");
@@ -1029,7 +1057,7 @@ function openCustomModal(spec) {
 
   let scopeVal = spec.scope || activeScope;
   let extVal = "";
-  if (scopeVal === "win11_all") {
+  if (scopeVal === "win11_all" || CATEGORY_SCOPES.has(scopeVal)) {
     scopeVal = "all_files";
   } else if (scopeVal.startsWith("ext:")) {
     extVal = scopeVal.slice(4);
@@ -1421,8 +1449,10 @@ function renderItemBlock(item) {
 
   const hiveLabel = formatHiveLabel(item.hive);
   const sharedOther = (item.shared_scopes || []).filter((s) => s !== activeScope);
+  const onlyExtTags = sharedOther.length > 0 && sharedOther.every((s) => s.startsWith("."));
+  const sharedPrefix = onlyExtTags ? t.formatsPrefix : t.sharedPrefix;
   const sharedHtml = sharedOther.length > 0
-    ? `<div class="item-shared">${escapeHtml(t.sharedPrefix)} ${escapeHtml(sharedOther.map(s => t.scopesMap[s] || s).join(", "))}</div>`
+    ? `<div class="item-shared">${escapeHtml(sharedPrefix)} ${escapeHtml(sharedOther.map(s => t.scopesMap[s] || s).join(", "))}</div>`
     : "";
 
   const posLower = String(item.position || "").toLowerCase();
@@ -1444,6 +1474,11 @@ function renderItemBlock(item) {
   const detailLines = [
     `<div class="detail-line"><span class="detail-k">${escapeHtml(t.detailReg)}:</span><span class="detail-v">${escapeHtml(hiveLabel)}\\${escapeHtml(item.registry_path)}</span></div>`
   ];
+  if (Array.isArray(item.extra_registry_paths) && item.extra_registry_paths.length > 0) {
+    for (const extraPath of item.extra_registry_paths) {
+      detailLines.push(`<div class="detail-line"><span class="detail-k">${escapeHtml(t.detailReg)}:</span><span class="detail-v">${escapeHtml(hiveLabel)}\\${escapeHtml(extraPath)}</span></div>`);
+    }
+  }
   if (item.command) {
     detailLines.push(`<div class="detail-line"><span class="detail-k">${escapeHtml(t.detailCmd)}:</span><span class="detail-v">${escapeHtml(item.command)}</span></div>`);
   }
@@ -1999,14 +2034,43 @@ function renderBackups() {
   renderBackupDiff();
 }
 
+function categoryShortLabel(scope) {
+  const t = tr();
+  if (scope === "images") return t.scopeImagesShort;
+  if (scope === "videos") return t.scopeVideos;
+  if (scope === "audio") return t.scopeAudio;
+  if (scope === "documents") return t.scopeDocuments;
+  return t.scopeTypes;
+}
+
+function closeCatMenu() {
+  if (!catMenu || !catDropdown || !catBtn) return;
+  catMenu.hidden = true;
+  catDropdown.classList.remove("open");
+  catBtn.setAttribute("aria-expanded", "false");
+}
+
+function syncCatDropdown() {
+  if (!catBtn || !catBtnLabel) return;
+  const t = tr();
+  const isCat = CATEGORY_SCOPES.has(activeScope);
+  catBtn.classList.toggle("active", isCat);
+  catBtnLabel.textContent = isCat ? categoryShortLabel(activeScope) : t.scopeTypes;
+  catBtn.title = isCat ? (t.scopesMap[activeScope] || "") : t.scopeTypes;
+  catItems.forEach((btn) => btn.classList.toggle("active", btn.dataset.catScope === activeScope));
+}
+
 function requestScan(scope, silent = false) {
   activeScope = scope;
+  closeCatMenu();
   const isExt = scope.startsWith("ext:");
+  const isCat = CATEGORY_SCOPES.has(scope);
   if (isExt) {
     extInput.value = scope.slice(4);
   }
-  scopeButtons.forEach((btn) => btn.classList.toggle("active", !isExt && btn.dataset.scope === scope));
+  scopeButtons.forEach((btn) => btn.classList.toggle("active", !isExt && !isCat && btn.dataset.scope === scope));
   extBox.classList.toggle("active", isExt);
+  syncCatDropdown();
   if (!silent) {
     isScanning = true;
     expandedIds.clear();
@@ -2369,6 +2433,7 @@ function applyTranslations() {
   const suffix = STATE.is_portable ? ` · ${t.portableTag}` : "";
   configPathEl.textContent = STATE.config_path + suffix;
   configPathEl.title = STATE.config_path;
+  syncCatDropdown();
 }
 
 function applyViews() {
@@ -2469,6 +2534,28 @@ btnHintClose.addEventListener("click", () => {
 scopeButtons.forEach((btn) => btn.addEventListener("click", () => {
   requestScan(btn.dataset.scope);
 }));
+
+if (catBtn && catMenu) {
+  catBtn.addEventListener("click", (e) => {
+    e.stopPropagation();
+    const nextOpen = catMenu.hidden;
+    catMenu.hidden = !nextOpen;
+    catDropdown.classList.toggle("open", nextOpen);
+    catBtn.setAttribute("aria-expanded", nextOpen ? "true" : "false");
+  });
+
+  catMenu.addEventListener("click", (e) => {
+    const item = e.target.closest("[data-cat-scope]");
+    if (!item) return;
+    requestScan(item.dataset.catScope);
+  });
+
+  document.addEventListener("click", (e) => {
+    if (!catMenu.hidden && catDropdown && !catDropdown.contains(e.target)) {
+      closeCatMenu();
+    }
+  });
+}
 
 function triggerExtScan() {
   const raw = extInput.value.trim().toLowerCase().replace(/^\.+/, "");
@@ -2853,7 +2940,9 @@ confirmModal.addEventListener("click", (e) => {
 
 window.addEventListener("keydown", (e) => {
   if (e.key !== "Escape") return;
-  if (!confirmModal.hidden) {
+  if (catMenu && !catMenu.hidden) {
+    closeCatMenu();
+  } else if (!confirmModal.hidden) {
     closeConfirmModal();
   } else if (!navResetModal.hidden) {
     closeNavResetModal();

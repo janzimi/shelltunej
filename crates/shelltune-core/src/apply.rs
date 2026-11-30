@@ -535,29 +535,33 @@ pub fn build_toggle_mutations(item: &ContextMenuItem, enable: bool) -> (Vec<RegM
     match item.kind {
         ItemKind::ShellVerb => {
             let mut muts = Vec::new();
-            if enable {
-                muts.push(RegMutation {
-                    hive: item.hive,
-                    subkey: item.registry_path.clone(),
-                    value_name: "ProgrammaticAccessOnly".to_string(),
-                    target: RegValueSnapshot::Missing,
-                    label: item.title.clone(),
-                });
-                muts.push(RegMutation {
-                    hive: item.hive,
-                    subkey: item.registry_path.clone(),
-                    value_name: "LegacyDisable".to_string(),
-                    target: RegValueSnapshot::Missing,
-                    label: item.title.clone(),
-                });
-            } else {
-                muts.push(RegMutation {
-                    hive: item.hive,
-                    subkey: item.registry_path.clone(),
-                    value_name: "ProgrammaticAccessOnly".to_string(),
-                    target: RegValueSnapshot::String(String::new()),
-                    label: item.title.clone(),
-                });
+            let paths = std::iter::once(item.registry_path.as_str())
+                .chain(item.extra_registry_paths.iter().map(String::as_str));
+            for subkey in paths {
+                if enable {
+                    muts.push(RegMutation {
+                        hive: item.hive,
+                        subkey: subkey.to_string(),
+                        value_name: "ProgrammaticAccessOnly".to_string(),
+                        target: RegValueSnapshot::Missing,
+                        label: item.title.clone(),
+                    });
+                    muts.push(RegMutation {
+                        hive: item.hive,
+                        subkey: subkey.to_string(),
+                        value_name: "LegacyDisable".to_string(),
+                        target: RegValueSnapshot::Missing,
+                        label: item.title.clone(),
+                    });
+                } else {
+                    muts.push(RegMutation {
+                        hive: item.hive,
+                        subkey: subkey.to_string(),
+                        value_name: "ProgrammaticAccessOnly".to_string(),
+                        target: RegValueSnapshot::String(String::new()),
+                        label: item.title.clone(),
+                    });
+                }
             }
             (muts, false)
         }
@@ -1257,5 +1261,52 @@ mod tests {
         let line = format_reg_line("Multi", &RegValueSnapshot::String("line1\nline2".to_string()));
         assert!(line.starts_with("\"Multi\"=hex(1):"), "got {line}");
         assert!(build_rollback_plan(&std::env::temp_dir(), r"..\evil").is_err());
+    }
+
+    #[test]
+    fn builds_toggle_mutations_for_all_merged_verb_paths() {
+        let item = ContextMenuItem {
+            id: "shell_cat:images:hklm:sfa:setdesktopwallpaper".to_string(),
+            kind: ItemKind::ShellVerb,
+            hive: RegistryHive::Hklm,
+            scope_root: r"SystemFileAssociations\.jpg".to_string(),
+            key_name: "setdesktopwallpaper".to_string(),
+            registry_path: r"Software\Classes\SystemFileAssociations\.jpg\shell\setdesktopwallpaper"
+                .to_string(),
+            extra_registry_paths: vec![
+                r"Software\Classes\SystemFileAssociations\.png\shell\setdesktopwallpaper"
+                    .to_string(),
+            ],
+            title: "Set as desktop background".to_string(),
+            title_ru: None,
+            title_en: None,
+            description_ru: String::new(),
+            description_en: String::new(),
+            risk: crate::known::RiskLevel::Safe,
+            enabled: true,
+            disable_reason: DisableReason::None,
+            is_extended: false,
+            is_default_verb: false,
+            has_submenu: false,
+            is_custom: false,
+            position: None,
+            requires_elevation: true,
+            is_missing_binary: false,
+            command: None,
+            icon_source: None,
+            clsid: None,
+            dll_path: None,
+            shared_scopes: vec![".jpg".to_string(), ".png".to_string()],
+        };
+
+        let (disable_muts, restart_dis) = build_toggle_mutations(&item, false);
+        assert!(!restart_dis);
+        assert_eq!(disable_muts.len(), 2);
+        assert_eq!(disable_muts[0].subkey, item.registry_path);
+        assert_eq!(disable_muts[1].subkey, item.extra_registry_paths[0]);
+
+        let (enable_muts, restart_en) = build_toggle_mutations(&item, true);
+        assert!(!restart_en);
+        assert_eq!(enable_muts.len(), 4);
     }
 }
